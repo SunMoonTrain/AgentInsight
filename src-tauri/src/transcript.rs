@@ -12,6 +12,8 @@ pub enum Cut2 { ByUser, /** 工具被中止，但没写是谁：刚有拒绝记�
 pub enum Fact {
     Cwd(String),
     Title(String),
+    /// 派出这个会话的父对话编号
+    Parent(String),
     Prompt { id: String, human: bool, text: String },
     ToolUse { id: String, name: String, input: Value },
     /// waited：结果里写明是我亲手批准的
@@ -70,7 +72,7 @@ pub fn task_from_response(name: &str, input: &Value, r: &Value, started: Option<
 
 /// 只解析用得上的行，别的（有的一行几十万字）直接跳过。
 fn relevant(l: &str) -> bool {
-    ["\"type\":\"user\"", "\"type\":\"assistant\"", "\"type\":\"system\"", "\"type\":\"call-started\"", "\"type\":\"declined-call\"", "\"type\":\"custom-title\"", "<task-notification>"]
+    ["\"type\":\"user\"", "\"type\":\"assistant\"", "\"type\":\"system\"", "\"type\":\"call-started\"", "\"type\":\"declined-call\"", "\"type\":\"custom-title\"", "\"type\":\"derived-from\"", "<task-notification>"]
         .iter().any(|k| l.contains(k)) && !l.contains("\"type\":\"api-request-blob\"")
 }
 
@@ -82,6 +84,14 @@ pub fn parse_line(line: &str, out: &mut Vec<(Option<Ms>, Fact)>) {
     let mut add = |f| out.push((ts, f));
     if !s(&v, "cwd").is_empty() { add(Fact::Cwd(s(&v, "cwd").into())); }
     match s(&v, "type") {
+        // launch：被别的会话派出来的；subprocess：别的会话用命令行启动的。排第一的是直接的父对话，后面是更上层的。
+        // 分叉、清空、压缩指的是它自己的前身；前身后来也可能再记一条 launch，同样不算父对话
+        "derived-from" => {
+            let all = || v["sessions"].as_array().into_iter().flatten();
+            let past: Vec<&str> = all().filter(|p| matches!(s(p, "via"), "fork" | "clear" | "compact")).map(|p| s(p, "id")).chain(["", s(&v, "sessionId")]).collect();
+            let from = all().find(|p| matches!(s(p, "via"), "launch" | "subprocess") && !past.contains(&s(p, "id")));
+            if let Some(p) = from { add(Fact::Parent(s(p, "id").into())); }
+        }
         "custom-title" => add(Fact::Title(s(&v, "customTitle").into())),
         // 我回复之后会再写一遍，带 personWroteAt，那次不算
         "declined-call" if v.get("personWroteAt").is_none() => add(Fact::Declined),
@@ -198,6 +208,19 @@ mod tests {
         assert!(matches!(d[0], Fact::Interrupted(Cut2::Tool)));
         let c = one(r#"{"type":"user","interruptedByCancel":true,"message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}}"#);
         assert!(matches!(c[0], Fact::Interrupted(Cut2::ByUser)));
+    }
+    #[test]
+    fn parents() {
+        let line = |ps: &str| format!(r#"{{"type":"derived-from","v":1,"sessionId":"me","sessions":[{ps}]}}"#);
+        let p = |id: &str, via: &str| format!(r#"{{"type":"claude_code_session","id":{id},"via":"{via}"}}"#);
+        for via in ["launch", "subprocess"] {
+            let f = one(&line(&format!("{},{}", p("\"me\"", "compact"), p("\"dad\"", via))));
+            assert!(matches!(&f[..], [Fact::Parent(x)] if x == "dad"), "{via}");
+        }
+        let f = one(&line(&format!("{},{}", p("\"dad\"", "launch"), p("\"grandpa\"", "launch"))));
+        assert!(matches!(&f[..], [Fact::Parent(x)] if x == "dad"));
+        // 分叉、清空、压缩不算；查不到父对话编号的也不算
+        for ps in [p("\"dad\"", "fork"), p("\"dad\"", "clear"), p("\"me\"", "compact"), p("null", "launch"), format!("{},{}", p("\"dad\"", "fork"), p("\"dad\"", "launch"))] { assert!(one(&line(&ps)).is_empty(), "{ps}"); }
     }
     #[test]
     fn auto_limit() {

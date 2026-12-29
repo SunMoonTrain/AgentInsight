@@ -31,6 +31,8 @@ pub struct Config {
     pub port: u16,
     pub token: String,
     pub position: Option<(i32, i32)>,
+    /// 拖动调整过的窗口宽度（逻辑像素）；没调过就用默认值
+    pub width: Option<f64>,
     /// 不算后台任务的类型
     pub resident_kinds: Vec<String>,
     /// 命令匹配上任意一条正则，就当作常驻，不算后台任务
@@ -44,6 +46,7 @@ impl Default for Config {
             port: 47616,
             token: String::new(),
             position: None,
+            width: None,
             resident_kinds: v(&["monitor", "teammate", "cloud session"]),
             resident_commands: v(&[
                 r"\b(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve|watch|preview)\b",

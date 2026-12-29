@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { ago, clock, moment, ring, step, wan } from './view';
+import { ago, clock, moment, quota, ring, step, wan } from './view';
 
 test('时间', () => {
   expect(clock(0)).toBe('0:00');
@@ -19,6 +19,15 @@ test('多久以前', () => {
   const [m, h] = [60_000, 3_600_000];
   const got = [0, m - 1, m, 59 * m, h, 24 * h - 1, 24 * h, 73 * h].map((d) => ago(0, d));
   expect(got).toEqual(['刚刚', '刚刚', '1 分钟前', '59 分钟前', '1 小时前', '23 小时前', '1 天前', '3 天前']);
+});
+
+test('额度', () => {
+  const now = new Date(2026, 11, 29, 22, 0).getTime(); // 周二
+  const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).getTime();
+  expect(quota({ left: 58, reset: at(29, 23, 30) }, now)).toBe('剩 58%，23:30 重置');
+  expect(quota({ left: 58, reset: at(30, 1, 5) }, now)).toBe('剩 58%，01:05 重置'); // 5 小时的额度跨过零点仍写时刻
+  expect(quota({ left: 41, reset: at(31, 9) }, now)).toBe('剩 41%，周四重置');
+  expect(quota(null, now)).toBe('无法获取');
 });
 
 test('以万为单位', () => {

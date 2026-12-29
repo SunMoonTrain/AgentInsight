@@ -63,6 +63,9 @@ pub struct Session {
     pub custom_title: Option<String>,
     pub registry_name: Option<String>,
     pub first_prompt: Option<String>,
+    /// 派出它的父对话。标题要存下来，父对话从列表消失后还得显示
+    pub parent: Option<String>,
+    pub parent_title: Option<String>,
     pub first_seen: Ms,
     pub last_activity: Ms,
     pub main_running: bool,
@@ -464,9 +467,11 @@ impl Session {
     }
 
     // ---- 显示 ----
-    pub fn title(&self) -> String {
+    pub fn title(&self) -> String { self.named().unwrap_or_else(|| "新会话".into()) }
+
+    pub fn named(&self) -> Option<String> {
         let pick = |o: &Option<String>| o.clone().filter(|s| !s.trim().is_empty());
-        pick(&self.custom_title).or_else(|| pick(&self.registry_name)).or_else(|| pick(&self.first_prompt)).unwrap_or_else(|| "新会话".into())
+        pick(&self.custom_title).or_else(|| pick(&self.registry_name)).or_else(|| pick(&self.first_prompt))
     }
 
     /// (第二行, 这一步开始的时间, 超过多久才写用时)
@@ -531,7 +536,7 @@ impl Session {
         };
         let elapsed = self.elapsed + if self.clock_on { (now - self.settled).max(0) } else { 0 };
         Row {
-            id: self.id.clone(), title: self.title(), project: self.project.clone(), status, tone: self.tone(status, &line), line, step_since, step_min,
+            id: self.id.clone(), title: self.title(), project: self.project.clone(), parent: self.parent_title.clone(), status, tone: self.tone(status, &line), line, step_since, step_min,
             // 界面自己走秒：起点固定，状态不变就不用反复推送
             clock_from: since.or_else(|| self.clock_on.then_some(now - elapsed)),
             elapsed,
@@ -548,6 +553,8 @@ pub struct Row {
     pub id: String,
     pub title: String,
     pub project: String,
+    /// 父对话标题；不是子对话就是 None
+    pub parent: Option<String>,
     pub status: Status,
     pub line: String,
     pub tone: Option<&'static str>,

@@ -5,7 +5,7 @@ use crate::text;
 use crate::transcript::{task_from_response, Cut2, Fact, Tail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, SystemTime};
@@ -22,7 +22,23 @@ pub enum Msg {
 struct Saved { sessions: Sessions, defaults: HashMap<String, u64> }
 
 #[derive(Serialize)]
-struct View<'a> { rows: Vec<Row>, error: &'a Option<String> }
+struct View<'a> { rows: Vec<Row>, error: &'a Option<String>, quota: Option<Quota> }
+
+/// 一个额度窗口：还剩百分之几、什么时候重置。
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Window { left: u8, reset: Ms }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct Quota { five: Option<Window>, seven: Option<Window> }
+
+/// 字段格式照官方文档里终端状态栏的 rate_limits。桌面应用目前不给，哪天事件里带上了就自动显示。
+fn parse_quota(v: &Value) -> Quota {
+    let win = |k: &str| Some(Window {
+        left: (100.0 - v[k]["used_percentage"].as_f64()?).clamp(0.0, 100.0).floor() as u8,
+        reset: v[k]["resets_at"].as_i64()? * 1000,
+    });
+    Quota { five: win("five_hour"), seven: win("seven_day") }
+}
 
 pub struct Engine {
     sessions: Sessions,
@@ -36,6 +52,9 @@ pub struct Engine {
     saved_at: Ms,
     dirty: bool,
     pid_checked: Ms,
+    quota: Quota,
+    /// 已经翻过会话记录找标题的父对话，找不到也不反复翻
+    looked: HashSet<String>,
 }
 
 fn str_of<'a>(v: &'a Value, k: &str) -> &'a str { v.get(k).and_then(Value::as_str).unwrap_or("") }
@@ -64,6 +83,7 @@ pub fn replay(id: &str, path: &str, now: Ms, r: &Resident, limits: &mut Limits) 
         match f {
             Fact::Cwd(c) => { if s.project.is_empty() { s.project = env::project_name(&c); } continue }
             Fact::Title(x) => { s.custom_title = Some(x); continue }
+            Fact::Parent(p) => { s.parent = Some(p); continue }
             Fact::AutoLimit { model, tokens } => { limits.learn(&model, tokens); continue }
             Fact::Say(x) => { say = x; continue }
             Fact::Usage { model, used } => { s.on_usage(ts, &model, used); continue }
@@ -114,7 +134,7 @@ impl Engine {
         Self {
             sessions: HashMap::new(), tails: HashMap::new(), registry: Registry::default(), missing: HashMap::new(), limits: Limits::default(),
             resident: Resident::new(&cfg.resident_kinds, &cfg.resident_commands),
-            error, last_view: String::new(), saved_at: 0, dirty: false, pid_checked: 0,
+            error, last_view: String::new(), saved_at: 0, dirty: false, pid_checked: 0, quota: Quota::default(), looked: HashSet::new(),
         }
     }
 
@@ -151,6 +171,7 @@ impl Engine {
         if let Some(o) = old {
             s.first_seen = o.first_seen;
             s.window = o.window;
+            s.parent_title = o.parent_title.clone();
             // 停下事件给的后台清单比自己从记录里推的可靠
             s.tasks.retain(|k, t| o.tasks.contains_key(k) || t.started.is_some_and(|x| x > o.last_activity));
         }
@@ -203,6 +224,7 @@ impl Engine {
 
     // ---- hooks ----
     pub fn hook(&mut self, ev: &str, b: &Value, now: Ms) {
+        if let Some(q) = b.get("rate_limits") { self.quota = parse_quota(q); }
         let id = str_of(b, "session_id");
         if id.is_empty() { return; }
         if ev == "SessionEnd" {
@@ -274,6 +296,7 @@ impl Engine {
                 match f {
                     Fact::Cwd(c) => if s.project.is_empty() { s.project = env::project_name(&c) },
                     Fact::Title(x) => s.custom_title = Some(x),
+                    Fact::Parent(p) => s.parent = Some(p),
                     Fact::AutoLimit { model, tokens } => self.limits.learn(&model, tokens),
                     Fact::Usage { model, used } => s.on_usage(at, &model, used),
                     // hooks 已经先报过；这里带的是准确时间
@@ -318,7 +341,25 @@ impl Engine {
         }
         for s in self.sessions.values_mut() { if s.tick(now) { s.finish(now, &self.resident); } }
         let old: Vec<String> = self.sessions.iter().filter(|(_, s)| s.expired(now, &self.resident)).map(|x| x.0.clone()).collect();
+        self.link(&regs);
         for id in old { self.remove(&id); }
+    }
+
+    /// 给子对话填父对话的标题。父对话改名就跟着改；从列表消失后沿用最后一次的；从没见过就翻一次它的会话记录。
+    fn link(&mut self, regs: &[Reg]) {
+        let kids: Vec<(String, String, bool)> = self.sessions.values().filter_map(|s| Some((s.id.clone(), s.parent.clone()?, s.parent_title.is_some()))).collect();
+        for (id, dad, known) in kids {
+            let mut t = self.sessions.get(&dad).and_then(Session::named)
+                .or_else(|| regs.iter().find(|g| g.session == dad).and_then(|g| g.name.clone()));
+            if t.is_none() && !known && self.looked.insert(dad.clone()) { t = title_on_disk(&dad); }
+            if t.is_some() { self.sessions.get_mut(&id).unwrap().parent_title = t; }
+        }
+    }
+
+    fn quota(&self, now: Ms) -> Option<Quota> {
+        let fresh = |w: Option<Window>| w.filter(|w| w.reset > now);
+        let q = Quota { five: fresh(self.quota.five), seven: fresh(self.quota.seven) };
+        (q != Quota::default()).then_some(q)
     }
 
     fn exited(&mut self, id: &str, now: Ms) {
@@ -348,7 +389,7 @@ impl Engine {
         let _ = env::write_atomic(&data_dir().join("state.json"), &v.to_string());
     }
 
-    pub fn run(mut self, rx: Receiver<Msg>, show: impl Fn(String)) {
+    pub fn run(mut self, rx: Receiver<Msg>, show: impl Fn(String, bool)) {
         self.restore(env::now());
         let mut polled = 0;
         loop {
@@ -363,11 +404,26 @@ impl Engine {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             if now - polled >= 200 { self.poll(now); polled = now; }
-            let view = serde_json::to_string(&View { rows: self.rows(now), error: &self.error }).unwrap();
-            if view != self.last_view { self.dirty = true; self.last_view = view.clone(); show(view); }
+            let quota = self.quota(now);
+            let view = serde_json::to_string(&View { rows: self.rows(now), error: &self.error, quota }).unwrap();
+            if view != self.last_view { self.dirty = true; self.last_view = view.clone(); show(view, quota.is_some()); }
             if self.dirty && now - self.saved_at > 2_000 { self.save(now); }
         }
     }
+}
+
+fn title_on_disk(id: &str) -> Option<String> {
+    let path = transcripts().into_iter().find(|t| t.0 == id)?.1;
+    let (mut facts, mut s) = (Vec::new(), Session::default());
+    Tail::default().read(&path, &mut facts);
+    for (_, f) in facts {
+        match f {
+            Fact::Title(x) => s.custom_title = Some(x),
+            Fact::Prompt { human: true, text, .. } if s.first_prompt.is_none() => s.first_prompt = text::prompt_title(&text),
+            _ => {}
+        }
+    }
+    s.named()
 }
 
 /// (会话编号, 路径, 修改时间)。只看项目目录第一层，子 agent 的记录在更里面。
@@ -429,6 +485,7 @@ mod real {
         let mut e = engine();
         e.restore(env::now());
         println!("启动扫描 {:?}", t.elapsed());
+        e.poll(env::now());
         for r in e.rows(env::now()) { println!("{}", serde_json::to_string(&r).unwrap()); }
     }
 
@@ -478,6 +535,60 @@ mod live {
             assert_eq!(e.rows(t0 + 6200)[0].status, Status::Running);
             let _ = std::fs::remove_file(p);
         }
+    }
+
+    /// 验收：一个父对话派出两个子对话，三行各写各的，后两行带父对话标题；父对话消失后标题还在
+    #[test]
+    fn children_show_their_own_line_and_parent() {
+        let dir = std::env::temp_dir().join(format!("ci-kids-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut e = Engine::new(&Config::default(), None);
+        let t0 = env::now();
+        let ev = |e: &mut Engine, id: &str, n: &str, mut b: Value, at: Ms| {
+            b["session_id"] = json!(id); b["cwd"] = json!("C:/x"); b["transcript_path"] = json!(dir.join(format!("{id}.jsonl")).to_str().unwrap());
+            e.hook(n, &b, at);
+        };
+        let title = |t: &str| json!({"type":"custom-title","customTitle":t}).to_string();
+        let from = |id: &str| json!({"type":"derived-from","v":1,"sessionId":id,"sessions":[{"type":"claude_code_session","id":"dad","via":"launch","started":id}]}).to_string();
+        std::fs::write(dir.join("dad.jsonl"), title("父标题") + "\n").unwrap();
+        std::fs::write(dir.join("k1.jsonl"), from("k1") + "\n").unwrap();
+        // k2 的记录比第一个事件晚写出来
+        for id in ["dad", "k1", "k2"] { ev(&mut e, id, "UserPromptSubmit", json!({"prompt": "做事", "prompt_id": "p"}), t0); }
+        std::fs::write(dir.join("k2.jsonl"), from("k2") + "\n").unwrap();
+        ev(&mut e, "dad", "Stop", json!({"last_assistant_message": "派出去两个。", "background_tasks": []}), t0 + 10);
+        ev(&mut e, "k1", "PreToolUse", json!({"tool_name": "Edit", "tool_use_id": "a", "tool_input": {"file_path": "a.ts"}}), t0 + 10);
+        ev(&mut e, "k2", "PermissionRequest", json!({"tool_name": "Bash", "tool_input": {"command": "x", "description": "跑测试"}}), t0 + 10);
+        let see = |e: &Engine, id: &str| { let r = e.rows(t0 + 100).into_iter().find(|r| r.id == id).unwrap(); (r.line, r.parent) };
+        e.follow(t0 + 50);
+        e.link(&[]);
+        let dad = Some("父标题".to_string());
+        assert_eq!(see(&e, "dad"), ("派出去两个。".into(), None));
+        assert_eq!(see(&e, "k1"), ("正在修改 a.ts".into(), dad.clone()));
+        assert_eq!(see(&e, "k2"), ("请求运行：跑测试".into(), dad.clone()));
+        ev(&mut e, "k1", "Stop", json!({"last_assistant_message": "## 结论\n一号做完了。还有。", "background_tasks": []}), t0 + 60);
+        assert_eq!(see(&e, "k1"), ("一号做完了。".into(), dad.clone()));
+        // 改名跟着改；移除后留着最后一次的标题，存盘再读也在
+        std::fs::write(dir.join("dad.jsonl"), format!("{}\n{}\n", title("父标题"), title("新名字"))).unwrap();
+        e.follow(t0 + 70);
+        e.link(&[]);
+        e.remove("dad");
+        e.link(&[]);
+        assert_eq!(see(&e, "k1").1.as_deref(), Some("新名字"));
+        let back: Session = serde_json::from_str(&serde_json::to_string(&e.sessions["k1"]).unwrap()).unwrap();
+        assert_eq!((back.parent.as_deref(), back.parent_title.as_deref()), (Some("dad"), Some("新名字")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn quota_appears_and_expires() {
+        let mut e = Engine::new(&Config::default(), None);
+        assert_eq!(e.quota(0), None);
+        e.hook("Stop", &json!({"rate_limits": {"five_hour": {"used_percentage": 41.5, "resets_at": 10}}}), 0);
+        assert_eq!(e.quota(9_999), Some(Quota { five: Some(Window { left: 58, reset: 10_000 }), seven: None }));
+        assert_eq!(e.quota(10_000), None);
+        // 不带这个字段的事件不影响已有的值
+        e.hook("Stop", &json!({}), 0);
+        assert!(e.quota(0).is_some());
     }
 
     #[test]

@@ -1,4 +1,5 @@
 mod app;
+mod edges;
 mod engine;
 mod env;
 mod hooks;

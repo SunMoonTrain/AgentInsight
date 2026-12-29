@@ -1,11 +1,13 @@
 // 纯显示：给一份数据，更新界面。不碰 Tauri，假数据页也用它。
 export type Status = 'waiting' | 'running' | 'done';
 export interface Row {
-  id: string; title: string; project: string; status: Status; line: string; tone: 'cut' | 'quiet' | 'ask' | null;
+  id: string; title: string; project: string; parent: string | null; status: Status; line: string; tone: 'cut' | 'quiet' | 'ask' | null;
   stepSince: number | null; stepMin: number; clockFrom: number | null; elapsed: number; changedAt: number | null;
   used: number | null; limit: number | null; justCompacted: boolean; autoOff: boolean;
 }
-export interface View { rows: Row[]; error: string | null }
+/** 还剩百分之几、什么时候重置 */
+export interface Quota { left: number; reset: number }
+export interface View { rows: Row[]; error: string | null; quota: { five: Quota | null; seven: Quota | null } | null }
 
 const LABEL: Record<Status, string> = { waiting: '等待处理', running: '工作中', done: '已完成' };
 const two = (n: number) => String(n).padStart(2, '0');
@@ -21,6 +23,14 @@ export function moment(at: number, now: number): string {
   const [a, n] = [new Date(at), new Date(now)];
   const t = `${two(a.getHours())}:${two(a.getMinutes())}`;
   return a.toDateString() === n.toDateString() ? t : a.toDateString() === new Date(now - 86_400_000).toDateString() ? `昨天 ${t}` : `${a.getMonth() + 1}/${a.getDate()} ${t}`;
+}
+
+/** 今天重置写时刻，之后写周几 */
+export function quota(q: Quota | null, now: number): string {
+  if (!q) return '无法获取';
+  const d = new Date(q.reset);
+  const near = d.toDateString() === new Date(now).toDateString() || q.reset - now < 5 * 3_600_000;
+  return `剩 ${q.left}%，${near ? `${two(d.getHours())}:${two(d.getMinutes())} ` : `周${'日一二三四五六'[d.getDay()]}`}重置`;
 }
 
 /** 多久以前结束的 */
@@ -70,10 +80,12 @@ export class Board {
   private list: HTMLElement;
   private empty: HTMLElement;
   private error: HTMLElement;
+  private head: HTMLElement;
 
   constructor(root: HTMLElement, onMenu: (id: string) => void) {
-    root.innerHTML = `<header><span>5 小时 <b>无法获取</b></span><span>7 天 <b>无法获取</b></span></header><main></main><p class="empty">暂无会话</p><p class="error" hidden></p>`;
+    root.innerHTML = `<header hidden><span>5 小时 <b></b></span><span>7 天 <b></b></span></header><main></main><p class="empty">暂无会话</p><p class="error" hidden></p>`;
     this.list = root.querySelector('main')!;
+    this.head = root.querySelector('header')!;
     this.empty = root.querySelector('.empty')!;
     this.error = root.querySelector('.error')!;
     root.addEventListener('contextmenu', (e) => {
@@ -100,6 +112,12 @@ export class Board {
       if (this.list.children[i] !== r.el) this.list.insertBefore(r.el, this.list.children[i] ?? null);
       this.paint(r.el, data);
     });
+    this.head.hidden = !v.quota;
+    if (v.quota) {
+      const [five, seven] = this.head.querySelectorAll('b');
+      set(five, quota(v.quota.five, Date.now()));
+      set(seven, quota(v.quota.seven, Date.now()));
+    }
     this.empty.hidden = v.rows.length > 0;
     this.error.hidden = !v.error;
     set(this.error, v.error ?? '');
@@ -116,7 +134,10 @@ export class Board {
     for (const s of ['waiting', 'running', 'done'] as const) el.classList.toggle(s, s === d.status);
     el.classList.add('row');
     set(q('.title'), d.title); tip(q('.title'), d.title);
-    set(q('.project'), d.project); tip(q('.project'), d.project);
+    const from = q('.project');
+    from.classList.toggle('parent', d.parent !== null);
+    set(from, d.parent === null ? d.project : `↳ ${d.parent}`);
+    tip(from, d.parent === null ? d.project : `父对话：${d.parent}\n项目：${d.project}`);
     set(q('.line'), d.line); tip(q('.line'), d.line);
     q('.line').className = `line ${d.tone ?? ''}`;
     set(q('.label'), LABEL[d.status]);

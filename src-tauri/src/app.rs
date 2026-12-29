@@ -1,16 +1,18 @@
 //! 窗口、托盘、右键菜单，以及把各部分接起来。
 use crate::engine::{Engine, Msg};
 use crate::env::{data_dir, Config};
-use crate::{hooks, server};
+use crate::{edges, hooks, server};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{atomic::{AtomicBool, Ordering}, Mutex};
 use std::time::Duration;
-use tauri::menu::{CheckMenuItem, ContextMenu, Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, ContextMenu, Menu, MenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 
-const WIDTH: f64 = 430.0;
+/// 默认宽度和最小宽度
+const WIDTH: f64 = 490.0;
+const MIN_WIDTH: f64 = 360.0;
 
 struct App {
     tx: Mutex<Sender<Msg>>,
@@ -21,12 +23,21 @@ struct App {
     moved: AtomicBool,
 }
 
+impl App {
+    fn width(&self) -> f64 { self.cfg.lock().unwrap().width.unwrap_or(WIDTH).max(MIN_WIDTH) }
+}
+
+/// (菜单项, 悬停展开后的说明)。系统菜单没有悬停提示，用子菜单代替
+fn quota_text(known: bool) -> (&'static str, &'static str) {
+    if known { ("额度：已获取", "显示在窗口顶部") } else { ("额度：无法获取", "Claude 桌面应用没有公开途径可以读取 5 小时和 7 天的额度") }
+}
+
 #[tauri::command]
 fn view(app: State<App>) -> String { app.view.lock().unwrap().clone() }
 
 #[tauri::command]
 fn fit(win: WebviewWindow, height: f64) {
-    let _ = win.set_size(LogicalSize::new(WIDTH, height.clamp(40.0, 2000.0)));
+    let _ = win.set_size(LogicalSize::new(win.state::<App>().width(), height.clamp(40.0, 2000.0)));
     place(&win, height);
 }
 
@@ -41,6 +52,7 @@ fn row_menu(app: AppHandle, win: WebviewWindow, id: String) -> tauri::Result<()>
 fn place(win: &WebviewWindow, height: f64) {
     let app = win.state::<App>();
     let want = app.cfg.lock().unwrap().position;
+    let width = app.width();
     let mons = win.available_monitors().unwrap_or_default();
     let inside = |p: (i32, i32)| mons.iter().find(|m| {
         let a = m.work_area();
@@ -51,12 +63,12 @@ fn place(win: &WebviewWindow, height: f64) {
         None => {
             let Some(m) = win.primary_monitor().ok().flatten().or_else(|| mons.first().cloned()) else { return };
             let a = m.work_area();
-            ((a.position.x + a.size.width as i32 - ((WIDTH + 16.0) * m.scale_factor()) as i32, a.position.y + 16), m)
+            ((a.position.x + a.size.width as i32 - ((width + 16.0) * m.scale_factor()) as i32, a.position.y + 16), m)
         }
     };
     let a = mon.work_area();
     let bottom = a.position.y + a.size.height as i32 - (height * mon.scale_factor()) as i32;
-    let right = a.position.x + a.size.width as i32 - (WIDTH * mon.scale_factor()) as i32;
+    let right = a.position.x + a.size.width as i32 - (width * mon.scale_factor()) as i32;
     let p = (pos.0.min(right), pos.1.min(bottom).max(a.position.y));
     if win.outer_position().is_ok_and(|q| (q.x, q.y) == p) { return; }
     *app.placed.lock().unwrap() = Some(p);
@@ -132,11 +144,14 @@ pub fn run() {
                 Err(e) => Some(format!("无法接收事件，本机端口打开失败：{e}")),
             };
             let engine = Engine::new(&cfg, error);
-            app.manage(App { tx: Mutex::new(tx), view: Mutex::new(r#"{"rows":[],"error":null}"#.into()), cfg: Mutex::new(cfg), placed: Mutex::new(None), moved: AtomicBool::new(false) });
+            let width = cfg.width.unwrap_or(WIDTH).max(MIN_WIDTH);
+            app.manage(App { tx: Mutex::new(tx), view: Mutex::new(r#"{"rows":[],"error":null,"quota":null}"#.into()), cfg: Mutex::new(cfg), placed: Mutex::new(None), moved: AtomicBool::new(false) });
 
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("AgentInsight").inner_size(WIDTH, 90.0).decorations(false).resizable(false).maximizable(false).minimizable(false)
+                .title("AgentInsight").inner_size(width, 90.0).min_inner_size(MIN_WIDTH, 40.0).decorations(false).resizable(true).maximizable(false).minimizable(false)
                 .always_on_top(true).skip_taskbar(true).focused(false).shadow(true).visible(true).build()?;
+            #[cfg(windows)]
+            edges::attach(win.hwnd()?.0);
             place(&win, 90.0);
             let h = app.handle().clone();
             win.on_window_event(move |e| match e {
@@ -147,21 +162,35 @@ pub fn run() {
                         st.moved.store(true, Ordering::Relaxed);
                     }
                 }
+                WindowEvent::Resized(s) if edges::sizing() => {
+                    let st = h.state::<App>();
+                    let k = h.get_webview_window("main").and_then(|w| w.scale_factor().ok()).unwrap_or(1.0);
+                    st.cfg.lock().unwrap().width = Some((s.width as f64 / k).round());
+                    st.moved.store(true, Ordering::Relaxed);
+                }
                 WindowEvent::CloseRequested { api, .. } => { api.prevent_close(); toggle(&h); }
                 _ => {}
             });
 
             let toggle_i = MenuItem::with_id(app, "toggle", "显示/隐藏", true, None::<&str>)?;
             let auto = CheckMenuItem::with_id(app, "autostart", "开机启动", true, app.autolaunch().is_enabled().unwrap_or(false), None::<&str>)?;
+            let why = MenuItem::with_id(app, "why", quota_text(false).1, false, None::<&str>)?;
+            let quota = Submenu::with_id_and_items(app, "quota", quota_text(false).0, true, &[&why])?;
             let quit_i = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
             TrayIconBuilder::with_id("tray").icon(app.default_window_icon().unwrap().clone()).tooltip("AgentInsight")
-                .menu(&Menu::with_items(app, &[&toggle_i, &auto, &quit_i])?).show_menu_on_left_click(false)
+                .menu(&Menu::with_items(app, &[&toggle_i, &quota, &auto, &quit_i])?).show_menu_on_left_click(false)
                 .on_tray_icon_event(|t, e| if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e { toggle(t.app_handle()) })
                 .build(app)?;
             app.on_menu_event(move |a, e| on_menu(a, e.id().as_ref(), &auto));
 
             let h = app.handle().clone();
-            std::thread::spawn(move || engine.run(rx, |v| {
+            let had = AtomicBool::new(false);
+            std::thread::spawn(move || engine.run(rx, |v, known| {
+                if had.swap(known, Ordering::Relaxed) != known {
+                    let (t, w) = quota_text(known);
+                    let _ = quota.set_text(t);
+                    let _ = why.set_text(w);
+                }
                 *h.state::<App>().view.lock().unwrap() = v.clone();
                 let _ = h.emit("view", v);
             }));

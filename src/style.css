@@ -14,11 +14,14 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); overflow: hidden; }
 body { font: 15px/1.4 "Segoe UI", "Microsoft YaHei UI", sans-serif; color: var(--text); cursor: default; user-select: none; }
+/* 整个窗口都能按住拖动；滚动条除外，浏览器在它上面自己显示箭头 */
+#app { cursor: grab; }
 [hidden] { display: none !important; }
-#app { width: 430px; }
 
 header { display: flex; justify-content: space-between; height: 34px; align-items: center; padding: 0 14px; background: var(--head); color: var(--sub); font-size: 14px; }
 header b { font-weight: 400; color: var(--faint); }
+
+header[hidden] + main .row:first-child, header[hidden] + main:empty + .empty { border-top: 0; }
 
 /* 一行 62 像素，8 行之后滚动 */
 main { max-height: 496px; overflow-y: auto; scrollbar-width: thin; }
@@ -29,6 +32,8 @@ main { max-height: 496px; overflow-y: auto; scrollbar-width: thin; }
 .l2 { margin-top: 2px; font-size: 14px; color: var(--sub); align-items: center; }
 .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .project { font-size: 13px; color: var(--faint); margin-left: 7px; flex: 0 5 auto; max-width: 120px; overflow: hidden; text-overflow: ellipsis; min-width: 34px; }
+/* 父对话标题要认得出来：和标题按比例一起缩，不像项目名那样先让位 */
+.project.parent { flex-shrink: 1; max-width: 50%; }
 .at { margin-left: auto; flex: none; padding-left: 10px; font-size: 13px; color: var(--faint); font-variant-numeric: tabular-nums; }
 time { flex: none; padding-left: 10px; font-variant-numeric: tabular-nums; }
 .line { overflow: hidden; text-overflow: ellipsis; min-width: 0; }

@@ -8,7 +8,12 @@ const board = new Board(root, (id) => void invoke('row_menu', { id }));
 const show = (json: string) => board.update(JSON.parse(json) as View);
 
 // 高度跟着内容走；超过 8 行由样式里的最大高度截住，出现滚动
-new ResizeObserver(() => void invoke('fit', { height: Math.ceil(root.getBoundingClientRect().height) })).observe(root);
+let height = 0;
+new ResizeObserver(() => {
+  const h = Math.ceil(root.getBoundingClientRect().height);
+  // 拖左右边缘时只有宽度在变，不用重设窗口
+  if (h !== height) void invoke('fit', { height: (height = h) });
+}).observe(root);
 
 root.addEventListener('mousedown', (e) => {
   const main = root.querySelector('main')!;
