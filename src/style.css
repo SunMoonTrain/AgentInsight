@@ -2,13 +2,13 @@
   color-scheme: light dark;
   --bg: #fbfbfa; --head: #f1f1ef; --line: #e3e3df; --hover: #f3f3f0;
   --text: #1d1e20; --sub: #5f6368; --faint: #8b8f94;
-  --wait: #2f62d9; --wait-bg: #e8eefc; --run: #1c7f4f; --cut: #a8327f; --cut-bg: #f9e4f1; --quiet: #7a6200; --quiet-bg: #f6eec9; --ring: #d3d3ce; --used: #8e9298; --warn: #c96a10; --bad: #d1352b;
+  --wait: #2f62d9; --wait-bg: #e8eefc; --run: #c15f3c; --done: #1c7f4f; --cut: #a8327f; --cut-bg: #f9e4f1; --quiet: #7a6200; --quiet-bg: #f6eec9; --ring: #d3d3ce; --used: #8e9298; --warn: #c96a10; --bad: #d1352b;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #1e2023; --head: #26282c; --line: #33363b; --hover: #282b2f;
     --text: #eceef0; --sub: #aab0b7; --faint: #7e858d;
-    --wait: #8fb0ff; --wait-bg: #26324d; --run: #63c793; --cut: #f39ad0; --cut-bg: #46263a; --quiet: #e6cf6b; --quiet-bg: #3b3520; --ring: #44494f; --used: #b9bec5; --warn: #f0943e; --bad: #ff6b60;
+    --wait: #8fb0ff; --wait-bg: #26324d; --run: #d97757; --done: #63c793; --cut: #f39ad0; --cut-bg: #46263a; --quiet: #e6cf6b; --quiet-bg: #3b3520; --ring: #44494f; --used: #b9bec5; --warn: #f0943e; --bad: #ff6b60;
   }
 }
 * { box-sizing: border-box; }
@@ -32,13 +32,15 @@ main { max-height: 496px; overflow-y: auto; scrollbar-width: thin; }
 .at { margin-left: auto; flex: none; padding-left: 10px; font-size: 13px; color: var(--faint); font-variant-numeric: tabular-nums; }
 time { flex: none; padding-left: 10px; font-variant-numeric: tabular-nums; }
 .line { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.line.cut, .line.quiet { padding: 0 7px; border-radius: 5px; font-weight: 600; }
+.line.cut, .line.quiet, .line.ask { padding: 0 7px; border-radius: 5px; font-weight: 600; }
 .line.cut { color: var(--cut); background: var(--cut-bg); }
+.line.ask { color: var(--wait); background: var(--wait-bg); }
 .line.quiet { color: var(--quiet); background: var(--quiet-bg); }
 .step { flex: none; margin-left: 6px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .ctx { flex: none; display: inline-flex; align-items: center; gap: 5px; margin-left: auto; padding-left: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .status { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: 10px; color: var(--faint); }
 .running .status { color: var(--run); }
+.done .status { color: var(--done); }
 .waiting .status { color: var(--wait); font-weight: 600; }
 .waiting .line { color: var(--text); }
 
@@ -68,7 +70,6 @@ time { flex: none; padding-left: 10px; font-variant-numeric: tabular-nums; }
 .waiting .m-wait b:first-child { will-change: transform, opacity; animation: wave 1.6s steps(16) infinite; }
 @keyframes wave { from { transform: scale(1); opacity: .6; } to { transform: scale(2.6); opacity: 0; } }
 .m-done circle, .m-done path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; }
-.just .status { color: var(--run); }
 .just .m-done circle { animation: draw .5s ease-out both; }
 .just .m-done path { animation: draw .35s .4s ease-out both; }
 @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }

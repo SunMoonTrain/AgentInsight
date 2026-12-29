@@ -78,6 +78,9 @@ pub struct Session {
     pub requests: Vec<Request>,
     pub stop_wait: Option<(String, Ms)>,
     pub pending_ask: Option<String>,
+    /// 收尾时带的、没标「必须回答」的问题：停下后仍算已完成，但第二行显示它
+    pub pending_open: Option<String>,
+    pub open_ask: Option<String>,
     pub grace_until: Option<Ms>,
     pub last_prompt: Option<LastPrompt>,
     pub elapsed: Ms,
@@ -193,6 +196,7 @@ impl Session {
         if human {
             self.requests.retain(|r| r.agent.is_some());
             self.pending_ask = None;
+            self.pending_open = None;
         }
         if fresh || human {
             self.last_prompt = Some(LastPrompt { id: id.into(), human, fresh, base: self.elapsed, at: now });
@@ -200,6 +204,7 @@ impl Session {
         if fresh {
             if human { self.elapsed = 0; }
             self.pending_ask = None;
+            self.pending_open = None;
             self.tools.retain(|t| t.agent.is_some());
             self.final_text.clear();
         }
@@ -209,6 +214,7 @@ impl Session {
     fn resume(&mut self) {
         self.main_running = true;
         self.stop_wait = None;
+        self.open_ask = None;
         self.grace_until = None;
         self.cut = None;
     }
@@ -229,7 +235,7 @@ impl Session {
             if text::is_wrap_up(name) {
                 let blocked = input.get("blocked").and_then(Value::as_bool).unwrap_or(false);
                 let ask = input.get("ask").and_then(Value::as_str).map(text::one_line).filter(|s| !s.is_empty());
-                self.pending_ask = if blocked { ask } else { None };
+                (self.pending_ask, self.pending_open) = if blocked { (ask, None) } else { (None, ask) };
             }
         }
         if self.tools.iter().any(|t| t.id == id) { return; }
@@ -287,6 +293,7 @@ impl Session {
         if let Some(t) = tasks { self.set_tasks(t); }
         self.drop_orphans();
         self.stop_wait = self.pending_ask.take().map(|q| (q, now));
+        self.open_ask = self.pending_open.take();
     }
 
     pub fn set_tasks(&mut self, mut new: BTreeMap<String, Task>) {
@@ -309,6 +316,7 @@ impl Session {
     pub fn on_fail(&mut self, now: Ms, reason: &str) {
         self.halt_main();
         self.pending_ask = None;
+        self.pending_open = None;
         let r = text::one_line(reason);
         self.stop_wait = Some((if r.is_empty() { "出错，已停止".into() } else { r }, now));
     }
@@ -316,6 +324,7 @@ impl Session {
     pub fn on_interrupt(&mut self, cut: Cut) {
         self.halt_main();
         self.pending_ask = None;
+        self.pending_open = None;
         self.cut = Some(cut);
     }
 
@@ -381,6 +390,7 @@ impl Session {
         self.settle(now);
         self.clear_requests(now);
         self.stop_wait = None;
+        self.open_ask = None;
         self.handled_wait = now;
     }
 
@@ -496,7 +506,7 @@ impl Session {
                 Some(Cut::ByUser) => plain("已手动中断"),
                 Some(Cut::Denied) => plain("权限被拒绝，已停止"),
                 Some(Cut::Other) => plain("已中断"),
-                None => (self.final_text.clone(), None, 0),
+                None => (self.open_ask.as_ref().map_or_else(|| self.final_text.clone(), |q| format!("待回答：{q}")), None, 0),
             },
         }
     }
@@ -505,6 +515,7 @@ impl Session {
     fn tone(&self, status: Status, line: &str) -> Option<&'static str> {
         match status {
             Status::Done if self.cut.is_some() => Some("cut"),
+            Status::Done if self.open_ask.is_some() => Some("ask"),
             Status::Running if !self.main_running && self.cut == Some(Cut::ByUser) => Some("cut"),
             Status::Running if self.unconfirmed || (self.main_running && self.tools.is_empty() && line == "长时间无活动") => Some("quiet"),
             _ => None,
@@ -659,7 +670,19 @@ mod tests {
         let mut t = T::new();
         t.at(1000, |s| s.on_tool_start(1000, None, "w", "mcp__ccd_turn__wrap_up", &json!({"ask":"继续吗？"})));
         t.at(2000, |s| s.on_stop(2000, Some("好"), Some(Default::default())));
-        assert_eq!(t.row(2000).status, Status::Done);
+        let row = t.row(2000);
+        assert_eq!((row.status, row.line.as_str(), row.tone), (Status::Done, "待回答：继续吗？", Some("ask")));
+        // 右键标记为已处理后，换回最后一条回复
+        t.s.mark_handled(3000);
+        t.s.finish(3000, &t.r);
+        assert_eq!((t.row(3000).status, t.row(3000).line.as_str(), t.row(3000).tone), (Status::Done, "好", None));
+        // 新一轮收尾没有问题，就不沿用旧的
+        t.at(4000, |s| s.on_tool_start(4000, None, "w2", "mcp__ccd_turn__wrap_up", &json!({"ask":"再问一次？"})));
+        t.at(5000, |s| s.on_stop(5000, Some("好"), Some(Default::default())));
+        assert_eq!(t.row(5000).tone, Some("ask"));
+        t.at(6000, |s| s.on_prompt(6000, "p2", true));
+        t.at(7000, |s| s.on_stop(7000, Some("做完了"), Some(Default::default())));
+        assert_eq!((t.row(7000).line.as_str(), t.row(7000).tone), ("做完了", None));
     }
 
     #[test]

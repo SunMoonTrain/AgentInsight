@@ -146,6 +146,8 @@ impl Engine {
         let r = &self.resident;
         let last = s.last_activity;
         let same = old.filter(|o| last <= o.last_activity + 2_000);
+        // 我已经右键处理过的问题，重启后不要再冒出来
+        if same.is_some_and(|o| o.handled_wait > last) { s.open_ask = None; s.handled_wait = now; }
         if let Some(o) = old {
             s.first_seen = o.first_seen;
             s.window = o.window;

@@ -1,7 +1,7 @@
 // 纯显示：给一份数据，更新界面。不碰 Tauri，假数据页也用它。
 export type Status = 'waiting' | 'running' | 'done';
 export interface Row {
-  id: string; title: string; project: string; status: Status; line: string; tone: 'cut' | 'quiet' | null;
+  id: string; title: string; project: string; status: Status; line: string; tone: 'cut' | 'quiet' | 'ask' | null;
   stepSince: number | null; stepMin: number; clockFrom: number | null; elapsed: number; changedAt: number | null;
   used: number | null; limit: number | null; justCompacted: boolean; autoOff: boolean;
 }
