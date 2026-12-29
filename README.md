@@ -33,16 +33,7 @@
 
 需要 Windows 10 或 11，以及 Claude 桌面应用里的 Code 会话。在 Claude Code 2.1.358 上测试过；终端里的会话没有专门测试。
 
-目前要自己构建，先装好 [Node.js](https://nodejs.org/) 和 [Rust](https://rustup.rs/)：
-
-```powershell
-git clone https://github.com/SunMoonTrain/AgentInsight.git
-cd AgentInsight
-npm ci
-npx tauri build
-```
-
-安装包会生成在 `src-tauri/target/release/bundle/nsis/`。
+从 [Releases](https://github.com/SunMoonTrain/AgentInsight/releases/latest) 下载 `AgentInsight_x.y.z_x64-setup.exe` 并运行。安装包没有代码签名，Windows 可能会提示「未知发布者」。
 
 第一次启动时，它会在 `~/.claude/settings.json` 里加上自己的 hooks，改之前先备份，你原有的设置不动。已经打开的会话几秒内就会开始显示。
 
@@ -76,11 +67,17 @@ npx tauri build
 
 ## 开发
 
+先装好 [Node.js](https://nodejs.org/) 和 [Rust](https://rustup.rs/)：
+
 ```powershell
+git clone https://github.com/SunMoonTrain/AgentInsight.git
+cd AgentInsight
 npm ci
 npx tauri dev   # 运行
 npm test        # 界面和状态逻辑的测试
 ```
+
+打包用 `npx tauri build`，安装包生成在 `src-tauri/target/release/bundle/nsis/`。
 
 用 Tauri 2 写成：Rust 接收事件、判断状态，TypeScript 只负责显示。`npm run dev` 后打开 `http://localhost:1437/dev/preview.html` 可以用演示数据看界面。
 
