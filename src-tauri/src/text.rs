@@ -3,7 +3,7 @@ use regex::Regex;
 use serde_json::Value;
 use std::sync::OnceLock;
 
-/// 记账工具：不显示，当作「在想」。
+/// 记账工具：不显示，当作「思考中」。
 const BOOKKEEPING: &[&str] = &[
     "update_plan", "wrap_up", "mark_chapter", "MarkChapter", "TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet",
 ];
@@ -45,14 +45,14 @@ pub fn describe_tool(name: &str, input: &Value) -> Option<String> {
             Some(d) => one_line(d),
             None => describe_command(str_of(input, "command").unwrap_or("")),
         },
-        "Read" => format!("正在读 {}", file.unwrap_or("文件")),
-        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => format!("正在改 {}", file.unwrap_or("文件")),
+        "Read" => format!("正在读取 {}", file.unwrap_or("文件")),
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => format!("正在修改 {}", file.unwrap_or("文件")),
         "Grep" | "Glob" => match str_of(input, "path").filter(|p| has_ext(p)) {
-            Some(p) => format!("正在搜 {}", file_name(p)),
-            None => "正在搜文件".into(),
+            Some(p) => format!("正在搜索 {}", file_name(p)),
+            None => "正在搜索文件".into(),
         },
         "Agent" | "Task" => format!("子 agent：{}", one_line(str_of(input, "description").unwrap_or("未命名任务"))),
-        _ => format!("正在用 {short}"),
+        _ => format!("正在使用 {short}"),
     })
 }
 
@@ -62,8 +62,8 @@ pub fn describe_request(name: &str, input: &Value) -> String {
         "AskUserQuestion" => {
             let qs = input.get("questions").and_then(Value::as_array);
             let n = qs.map_or(0, Vec::len);
-            let first = qs.and_then(|q| q.first()).and_then(|q| str_of(q, "question")).unwrap_or("向你提问");
-            if n > 1 { format!("{}（共 {n} 问）", one_line(first)) } else { one_line(first) }
+            let first = qs.and_then(|q| q.first()).and_then(|q| str_of(q, "question")).unwrap_or("有问题待回答");
+            if n > 1 { format!("{}（共 {n} 个问题）", one_line(first)) } else { one_line(first) }
         }
         "ExitPlanMode" => {
             let title = str_of(input, "plan").map(first_sentence).filter(|s| !s.is_empty());
@@ -77,7 +77,7 @@ pub fn describe_request(name: &str, input: &Value) -> String {
             let f = str_of(input, "file_path").or_else(|| str_of(input, "notebook_path")).map(file_name);
             format!("请求修改：{}", f.unwrap_or("文件"))
         }
-        "Elicitation" => one_line(str_of(input, "message").unwrap_or("需要你填写信息")),
+        "Elicitation" => one_line(str_of(input, "message").unwrap_or("需要填写信息")),
         "Read" => format!("请求读取：{}", str_of(input, "file_path").map(file_name).unwrap_or("文件")),
         _ => format!("请求使用：{}", short_name(name)),
     }
@@ -288,10 +288,10 @@ mod tests {
     fn tools() {
         let d = |n: &str, v| describe_tool(n, &v);
         assert_eq!(d("Bash", json!({"command":"ls","description":"列出文件"})).unwrap(), "列出文件");
-        assert_eq!(d("Edit", json!({"file_path":"C:\\a\\CharacterShadow.shader"})).unwrap(), "正在改 CharacterShadow.shader");
-        assert_eq!(d("Grep", json!({"pattern":"x","path":"src/a.ts"})).unwrap(), "正在搜 a.ts");
-        assert_eq!(d("Grep", json!({"pattern":"x"})).unwrap(), "正在搜文件");
-        assert_eq!(d("mcp__unityMCP__run_tests", json!({})).unwrap(), "正在用 run_tests");
+        assert_eq!(d("Edit", json!({"file_path":"C:\\a\\CharacterShadow.shader"})).unwrap(), "正在修改 CharacterShadow.shader");
+        assert_eq!(d("Grep", json!({"pattern":"x","path":"src/a.ts"})).unwrap(), "正在搜索 a.ts");
+        assert_eq!(d("Grep", json!({"pattern":"x"})).unwrap(), "正在搜索文件");
+        assert_eq!(d("mcp__unityMCP__run_tests", json!({})).unwrap(), "正在使用 run_tests");
         assert_eq!(d("mcp__ccd_turn__update_plan", json!({})), None);
         assert_eq!(d("Agent", json!({"description":"查文档"})).unwrap(), "子 agent：查文档");
     }
@@ -299,7 +299,7 @@ mod tests {
     #[test]
     fn requests() {
         let q = json!({"questions":[{"question":"颜色选哪个？"},{"question":"大小？"}]});
-        assert_eq!(describe_request("AskUserQuestion", &q), "颜色选哪个？（共 2 问）");
+        assert_eq!(describe_request("AskUserQuestion", &q), "颜色选哪个？（共 2 个问题）");
         assert_eq!(describe_request("ExitPlanMode", &json!({"plan":"# 重构登录\n"})), "批准计划：重构登录");
     }
 

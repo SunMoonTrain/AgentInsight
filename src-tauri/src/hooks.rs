@@ -48,7 +48,7 @@ fn edit(f: impl FnOnce(&mut Value) -> Result<(), String>) -> Result<bool, String
     let raw = match std::fs::read_to_string(&p) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => "{}".into(),
-        Err(e) => return Err(format!("读不了 settings.json：{e}")),
+        Err(e) => return Err(format!("无法读取 settings.json：{e}")),
     };
     let old: Value = serde_json::from_str(&raw).map_err(|e| format!("settings.json 不是合法的 JSON，没有改动：{e}"))?;
     let mut new = old.clone();
@@ -59,7 +59,7 @@ fn edit(f: impl FnOnce(&mut Value) -> Result<(), String>) -> Result<bool, String
         .map_err(|e| format!("备份失败，没有改动 settings.json：{e}"))?;
     let mut out = serde_json::to_string_pretty(&new).unwrap();
     if raw.ends_with('\n') { out.push('\n'); }
-    write_atomic(&p, &out).map_err(|e| format!("写不了 settings.json：{e}"))?;
+    write_atomic(&p, &out).map_err(|e| format!("无法写入 settings.json：{e}"))?;
     Ok(true)
 }
 

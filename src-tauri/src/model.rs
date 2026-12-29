@@ -165,7 +165,7 @@ impl Session {
         Status::Done
     }
 
-    /// 新事件到了：先结账，再撤掉「当作干完了」。
+    /// 新事件到了：先结账，再撤掉「标记为已完成」。
     pub fn touch(&mut self, now: Ms) {
         self.settle(now);
         self.last_activity = self.last_activity.max(now);
@@ -310,7 +310,7 @@ impl Session {
         self.halt_main();
         self.pending_ask = None;
         let r = text::one_line(reason);
-        self.stop_wait = Some((if r.is_empty() { "因报错停下".into() } else { r }, now));
+        self.stop_wait = Some((if r.is_empty() { "出错，已停止".into() } else { r }, now));
     }
 
     pub fn on_interrupt(&mut self, cut: Cut) {
@@ -410,7 +410,7 @@ impl Session {
                         agent: t.as_ref().and_then(|t| t.agent.clone()),
                         name: t.as_ref().map(|t| t.name.clone()).unwrap_or_default(),
                         hash: t.as_ref().map_or(0, |t| t.hash),
-                        text: t.as_ref().map_or("等你处理一个请求".into(), |t| t.request.clone()),
+                        text: t.as_ref().map_or("有待处理的请求".into(), |t| t.request.clone()),
                         tool_id: t.map(|t| t.id),
                         at: updated,
                     });
@@ -468,7 +468,7 @@ impl Session {
                 if let Some((q, at)) = &self.stop_wait { all.push((*at, q)); }
                 all.sort_by_key(|x| x.0);
                 let more = all.len() - 1;
-                (if more > 0 { format!("{}（还有 {more} 个）", all[0].1) } else { all[0].1.to_string() }, None, 0)
+                (if more > 0 { format!("{}（另有 {more} 项）", all[0].1) } else { all[0].1.to_string() }, None, 0)
             }
             Status::Running if self.unconfirmed => plain("状态待确认"),
             Status::Running if self.main_running => {
@@ -476,7 +476,7 @@ impl Session {
                 ts.sort_by_key(|t| t.started);
                 let Some(t) = ts.first() else {
                     let quiet = !self.has_tasks(r) && self.tools.is_empty() && now - self.last_activity >= QUIET;
-                    return plain(if quiet { "很久没动静了" } else { "在想" });
+                    return plain(if quiet { "长时间无活动" } else { "思考中" });
                 };
                 let s = t.text.clone().unwrap_or_default();
                 (if ts.len() > 1 { format!("{s}（共 {} 个）", ts.len()) } else { s }, Some(t.started), STEP_MIN)
@@ -487,15 +487,15 @@ impl Session {
                     v.sort_by_key(|t| t.started.unwrap_or(Ms::MAX));
                     v
                 };
-                let Some(t) = ts.first() else { return plain("后台刚结束") };
-                if self.cut == Some(Cut::ByUser) { return ("被你打断，后台还在跑".into(), t.started, 0); }
+                let Some(t) = ts.first() else { return plain("后台任务已结束") };
+                if self.cut == Some(Cut::ByUser) { return ("已中断，后台运行中".into(), t.started, 0); }
                 let n = if ts.len() > 1 { format!("（共 {} 个）", ts.len()) } else { String::new() };
-                (format!("后台还在跑：{}{n}", t.text), t.started, 0)
+                (format!("后台运行中：{}{n}", t.text), t.started, 0)
             }
             Status::Done => match self.cut {
-                Some(Cut::ByUser) => plain("被你打断"),
-                Some(Cut::Denied) => plain("被你拒绝后停下"),
-                Some(Cut::Other) => plain("被中断"),
+                Some(Cut::ByUser) => plain("已手动中断"),
+                Some(Cut::Denied) => plain("权限被拒绝，已停止"),
+                Some(Cut::Other) => plain("已中断"),
                 None => (self.final_text.clone(), None, 0),
             },
         }
@@ -506,7 +506,7 @@ impl Session {
         match status {
             Status::Done if self.cut.is_some() => Some("cut"),
             Status::Running if !self.main_running && self.cut == Some(Cut::ByUser) => Some("cut"),
-            Status::Running if self.unconfirmed || (self.main_running && self.tools.is_empty() && line == "很久没动静了") => Some("quiet"),
+            Status::Running if self.unconfirmed || (self.main_running && self.tools.is_empty() && line == "长时间无活动") => Some("quiet"),
             _ => None,
         }
     }
@@ -579,7 +579,7 @@ mod tests {
     #[test]
     fn run_and_stop() {
         let mut t = T::new();
-        assert_eq!(t.row(3000).line, "在想");
+        assert_eq!(t.row(3000).line, "思考中");
         t.at(1000, |s| s.on_tool_start(1000, None, "t1", "Bash", &bash("跑测试")));
         let row = t.row(12_000);
         assert_eq!((row.line.as_str(), row.step_since, row.elapsed), ("跑测试", Some(1000), 12_000));
@@ -596,7 +596,7 @@ mod tests {
         t.at(1000, |s| { s.on_tool_start(1000, a.clone(), "x", "Bash", &bash("甲")); s.on_permission(1000, a.clone(), "Bash", &bash("甲")); });
         t.at(2000, |s| { s.on_tool_start(2000, b.clone(), "y", "Bash", &bash("乙")); s.on_permission(2000, b.clone(), "Bash", &bash("乙")); });
         let row = t.row(5000);
-        assert_eq!((row.status, row.clock_from, row.line.as_str()), (Status::Waiting, Some(1000), "请求运行：甲（还有 1 个）"));
+        assert_eq!((row.status, row.clock_from, row.line.as_str()), (Status::Waiting, Some(1000), "请求运行：甲（另有 1 项）"));
         t.at(9000, |s| s.on_tool_end(&a, "x", "Bash", None));
         let row = t.row(9000);
         assert_eq!((row.status, row.clock_from, row.line.as_str()), (Status::Waiting, Some(2000), "请求运行：乙"));
@@ -639,7 +639,7 @@ mod tests {
     fn blocked_question_survives_stop() {
         let mut t = T::new();
         t.at(1000, |s| s.on_tool_start(1000, None, "w", "mcp__ccd_turn__wrap_up", &json!({"ask":"继续吗？","blocked":true})));
-        assert_eq!(t.row(1000).line, "在想");
+        assert_eq!(t.row(1000).line, "思考中");
         t.at(1100, |s| s.on_tool_end(&None, "w", "mcp__ccd_turn__wrap_up", None));
         t.at(4000, |s| s.on_stop(4000, Some("等你"), Some(Default::default())));
         let row = t.row(9000);
@@ -676,7 +676,7 @@ mod tests {
         let mut t = T::new();
         t.at(10_000, |s| s.on_stop(10_000, Some("等编译"), Some([("b".to_string(), task("shell", "make", 4000))].into())));
         let row = t.row(20_000);
-        assert_eq!((row.status, row.line.as_str(), row.step_since, row.elapsed), (Status::Running, "后台还在跑：编译", Some(4000), 20_000));
+        assert_eq!((row.status, row.line.as_str(), row.step_since, row.elapsed), (Status::Running, "后台运行中：编译", Some(4000), 20_000));
         t.at(30_000, |s| s.on_task_end(30_000, "b", &r()));
         assert_eq!(t.row(34_000).elapsed, 30_000);
         t.tick(35_000);
@@ -698,11 +698,11 @@ mod tests {
         let mut t = T::new();
         t.at(1000, |s| s.on_task_start("b", task("shell", "make", 500)));
         t.at(2000, |s| s.on_interrupt(Cut::ByUser));
-        assert_eq!((t.row(2000).status, t.row(2000).line.as_str()), (Status::Running, "被你打断，后台还在跑"));
+        assert_eq!((t.row(2000).status, t.row(2000).line.as_str()), (Status::Running, "已中断，后台运行中"));
         t.at(4300, |s| s.on_prompt(4300, "p2", true));
-        assert_eq!((t.row(5300).status, t.row(5300).elapsed, t.row(5300).line.as_str()), (Status::Running, 1000, "在想"));
+        assert_eq!((t.row(5300).status, t.row(5300).elapsed, t.row(5300).line.as_str()), (Status::Running, 1000, "思考中"));
         t.at(6000, |s| { s.tasks.clear(); s.on_interrupt(Cut::Denied) });
-        assert_eq!((t.row(6000).status, t.row(6000).line.as_str()), (Status::Done, "被你拒绝后停下"));
+        assert_eq!((t.row(6000).status, t.row(6000).line.as_str()), (Status::Done, "权限被拒绝，已停止"));
     }
 
     #[test]
@@ -733,7 +733,7 @@ mod tests {
         t.reg(9000, "waiting", 1000);
         assert_eq!(t.row(9000).status, Status::Done);
         t.at(10_000, |s| s.on_tool_start(10_000, None, "z", "Read", &json!({"file_path":"a.ts"})));
-        assert_eq!((t.row(10_000).status, t.row(10_000).line.as_str()), (Status::Running, "正在读 a.ts"));
+        assert_eq!((t.row(10_000).status, t.row(10_000).line.as_str()), (Status::Running, "正在读取 a.ts"));
     }
 
     #[test]
@@ -772,14 +772,14 @@ mod tests {
         t.at(1000, |s| s.on_interrupt(Cut::ByUser));
         assert_eq!(t.row(1000).tone, Some("cut"));
         t.at(2000, |s| s.on_prompt(2000, "p", true));
-        t.at(3000, |s| s.on_stop(3000, Some("被你打断"), None));
+        t.at(3000, |s| s.on_stop(3000, Some("已手动中断"), None));
         assert_eq!(t.row(3000).tone, None);
     }
 
     #[test]
     fn quiet_and_expiry() {
         let mut t = T::new();
-        assert_eq!(t.row(QUIET).line, "很久没动静了");
+        assert_eq!(t.row(QUIET).line, "长时间无活动");
         assert!(!t.s.expired(QUIET, &t.r) && t.s.expired(DROP_SILENT, &t.r));
         t.at(1000, |s| s.on_stop(1000, None, Some(Default::default())));
         assert!(!t.s.expired(KEEP_DONE, &t.r) && t.s.expired(KEEP_DONE + 1000, &t.r));

@@ -32,8 +32,8 @@ fn fit(win: WebviewWindow, height: f64) {
 
 #[tauri::command]
 fn row_menu(app: AppHandle, win: WebviewWindow, id: String) -> tauri::Result<()> {
-    let a = MenuItem::with_id(&app, format!("handled|{id}"), "我处理过了", true, None::<&str>)?;
-    let b = MenuItem::with_id(&app, format!("force|{id}"), "当作干完了", true, None::<&str>)?;
+    let a = MenuItem::with_id(&app, format!("handled|{id}"), "标记为已处理", true, None::<&str>)?;
+    let b = MenuItem::with_id(&app, format!("force|{id}"), "标记为已完成", true, None::<&str>)?;
     Menu::with_items(&app, &[&a, &b])?.popup(win.as_ref().window())
 }
 
@@ -129,7 +129,7 @@ pub fn run() {
                 .or_else(|_| server::start(0, cfg.token.clone(), tx.clone(), Msg::Hook));
             let error = match port {
                 Ok(p) => { cfg.port = p; cfg.save(); hooks::install(p, &cfg.token).err() }
-                Err(e) => Some(format!("收不到事件，本机端口打不开：{e}")),
+                Err(e) => Some(format!("无法接收事件，本机端口打开失败：{e}")),
             };
             let engine = Engine::new(&cfg, error);
             app.manage(App { tx: Mutex::new(tx), view: Mutex::new(r#"{"rows":[],"error":null}"#.into()), cfg: Mutex::new(cfg), placed: Mutex::new(None), moved: AtomicBool::new(false) });

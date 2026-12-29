@@ -7,7 +7,7 @@ export interface Row {
 }
 export interface View { rows: Row[]; error: string | null }
 
-const LABEL: Record<Status, string> = { waiting: '在等你', running: '在跑', done: '干完了' };
+const LABEL: Record<Status, string> = { waiting: '等待处理', running: '工作中', done: '已完成' };
 const two = (n: number) => String(n).padStart(2, '0');
 
 export function clock(ms: number): string {
@@ -46,9 +46,9 @@ export function wan(n: number | null): string {
 
 export interface Ring { kind: 'arc' | 'base' | 'unknown'; pct: number; tone: '' | 'warn' | 'bad'; text: string; tip: string }
 export function ring(r: Pick<Row, 'used' | 'limit' | 'justCompacted' | 'autoOff'>): Ring {
-  const text = `${r.justCompacted ? '刚压缩' : wan(r.used)} / ${wan(r.limit)}${r.autoOff ? ' 不自动压缩' : ''}`;
-  if (r.limit === null || (r.used === null && !r.justCompacted)) return { kind: 'unknown', pct: 0, tone: '', text, tip: '读不到' };
-  if (r.justCompacted || r.used === null) return { kind: 'base', pct: 0, tone: '', text, tip: '刚压缩，还没有新回复' };
+  const text = `${r.justCompacted ? '已压缩' : wan(r.used)} / ${wan(r.limit)}${r.autoOff ? ' 不自动压缩' : ''}`;
+  if (r.limit === null || (r.used === null && !r.justCompacted)) return { kind: 'unknown', pct: 0, tone: '', text, tip: '无法获取' };
+  if (r.justCompacted || r.used === null) return { kind: 'base', pct: 0, tone: '', text, tip: '已压缩，等待新回复' };
   const pct = (r.used / r.limit) * 100;
   return { kind: 'arc', pct, tone: pct >= 95 ? 'bad' : pct >= 80 ? 'warn' : '', text, tip: `已用 ${Math.floor(pct)}%` };
 }
@@ -72,7 +72,7 @@ export class Board {
   private error: HTMLElement;
 
   constructor(root: HTMLElement, onMenu: (id: string) => void) {
-    root.innerHTML = `<header><span>5 小时 <b>读不到</b></span><span>7 天 <b>读不到</b></span></header><main></main><p class="empty">没有会话</p><p class="error" hidden></p>`;
+    root.innerHTML = `<header><span>5 小时 <b>无法获取</b></span><span>7 天 <b>无法获取</b></span></header><main></main><p class="empty">暂无会话</p><p class="error" hidden></p>`;
     this.list = root.querySelector('main')!;
     this.empty = root.querySelector('.empty')!;
     this.error = root.querySelector('.error')!;
@@ -108,7 +108,7 @@ export class Board {
 
   private paint(el: HTMLElement, d: Row) {
     const q = (s: string) => el.querySelector(s)!;
-    // 刚变成「干完了」时打勾动画放一次；换位置、刷新都不重放
+    // 刚变成「已完成」时打勾动画放一次；换位置、刷新都不重放
     if (el.classList.contains('running') && d.status === 'done') {
       el.classList.add('just');
       setTimeout(() => el.classList.remove('just'), 1200);
@@ -135,7 +135,7 @@ export class Board {
       set(el.querySelector('time')!, clock(d.clockFrom === null ? d.elapsed : now - d.clockFrom));
       const at = el.querySelector('.at')!;
       set(at, d.changedAt === null ? '' : d.status === 'waiting' ? `${moment(d.changedAt, now)} 起` : ago(d.changedAt, now));
-      if (d.changedAt !== null) tip(at, `${new Date(d.changedAt).toLocaleTimeString('zh-CN', { hour12: false })} 变成「${LABEL[d.status]}」`);
+      if (d.changedAt !== null) tip(at, `${new Date(d.changedAt).toLocaleTimeString('zh-CN', { hour12: false })} 变更为「${LABEL[d.status]}」`);
       const used = d.stepSince === null ? -1 : now - d.stepSince;
       set(el.querySelector('.step')!, d.stepSince !== null && used >= d.stepMin ? step(used) : '');
     }

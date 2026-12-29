@@ -193,7 +193,7 @@ impl Engine {
             _ if s.main_running => s.unconfirmed = true,
             _ => {}
         }
-        // 只靠推出来的后台任务撑着「在跑」，不能算确定
+        // 只靠推出来的后台任务撑着「工作中」，不能算确定
         if !s.main_running && s.has_tasks(r) && same.is_none() { s.unconfirmed = true; }
         s.settle(now);
         Some(s)
@@ -455,7 +455,7 @@ mod live {
     /// 打断事件没送到，只有会话记录
     #[test]
     fn records_alone_are_enough() {
-        for (row, want) in [("declined", "被你拒绝后停下"), ("cancel", "被你打断"), ("outside", "被中断")] {
+        for (row, want) in [("declined", "权限被拒绝，已停止"), ("cancel", "已手动中断"), ("outside", "已中断")] {
             let p = std::env::temp_dir().join(format!("ci-rec-{row}-{}.jsonl", std::process::id()));
             std::fs::write(&p, "").unwrap();
             let mut e = Engine::new(&Config::default(), None);
@@ -496,7 +496,7 @@ mod live {
         writeln!(f, "{}", json!({"type":"user","timestamp":"2026-12-29T06:38:27.688Z","message":{"content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]}})).unwrap();
         e.follow(t0 + 5200);
         let r = &e.rows(t0 + 5200)[0];
-        assert_eq!((r.status, r.line.as_str()), (Status::Done, "被你拒绝后停下"));
+        assert_eq!((r.status, r.line.as_str()), (Status::Done, "权限被拒绝，已停止"));
         let _ = std::fs::remove_file(p);
     }
 }

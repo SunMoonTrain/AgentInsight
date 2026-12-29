@@ -34,8 +34,8 @@ test('圆环', () => {
   expect(r(320_000, 400_000).tone).toBe('warn');
   expect(r(319_999, 400_000).tone).toBe('');
   expect(r(380_000, 400_000).tone).toBe('bad');
-  expect(r(null, 400_000, true)).toMatchObject({ kind: 'base', text: '刚压缩 / 40万' });
-  expect(r(367_000, null)).toMatchObject({ kind: 'unknown', text: '36.7万 / --', tip: '读不到' });
+  expect(r(null, 400_000, true)).toMatchObject({ kind: 'base', text: '已压缩 / 40万' });
+  expect(r(367_000, null)).toMatchObject({ kind: 'unknown', text: '36.7万 / --', tip: '无法获取' });
   expect(r(null, 400_000)).toMatchObject({ kind: 'unknown', text: '-- / 40万' });
   expect(r(500_000, 1_000_000, false, true).text).toBe('50万 / 100万 不自动压缩');
 });
