@@ -3,6 +3,8 @@ name = "agentinsight"
 version = "0.1.0"
 description = "Claude Code 会话状态悬浮窗"
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/SunMoonTrain/AgentInsight"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
