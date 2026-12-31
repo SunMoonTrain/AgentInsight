@@ -76,6 +76,8 @@ impl Config {
         c
     }
     pub fn save(&self) {
+        // 没从文件读过的默认配置（假数据模式）不能存，会盖掉真的
+        if self.token.is_empty() { return; }
         let _ = std::fs::create_dir_all(data_dir());
         let _ = write_atomic(&data_dir().join("config.json"), &serde_json::to_string_pretty(self).unwrap());
     }
@@ -172,7 +174,7 @@ impl Limits {
 const QUOTA_STALE: Ms = 3_600_000;
 
 /// 还剩百分之几；没有哪个窗口就是 None。at 是桌面应用记下它的时间
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quota { pub five: Option<u8>, pub seven: Option<u8>, pub at: Ms }
 
 #[derive(Default)]

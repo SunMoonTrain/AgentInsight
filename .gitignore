@@ -1,6 +1,7 @@
-node_modules/
-dist/
-src-tauri/target/
-src-tauri/gen/
+target/
 probe/.local/
 dev/shots/
+# 换成 GPUI 之前的构建产物
+node_modules/
+dist/
+src-tauri/

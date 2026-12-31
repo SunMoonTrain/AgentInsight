@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="src-tauri/icons/128x128.png" width="88" alt="AgentInsight 图标" />
+  <img src="icons/128x128.png" width="88" alt="AgentInsight 图标" />
   <h1>AgentInsight</h1>
   <p>Windows 桌面悬浮窗，不用点进会话，就知道每个 Claude Code 会话在干什么。</p>
 </div>
@@ -69,19 +69,18 @@
 
 ## 开发
 
-先装好 [Node.js](https://nodejs.org/) 和 [Rust](https://rustup.rs/)：
+先装好 [Rust](https://rustup.rs/)：
 
 ```powershell
 git clone https://github.com/SunMoonTrain/AgentInsight.git
 cd AgentInsight
-npm ci
-npx tauri dev   # 运行
-npm test        # 界面和状态逻辑的测试
+cargo run    # 运行
+cargo test   # 测试
 ```
 
-打包用 `npx tauri build`，安装包生成在 `src-tauri/target/release/bundle/nsis/`。
+打包用 Git Bash 运行 `sh dev/release.sh`，安装包生成在 `target/release/bundle/nsis/`。这一步要用到 [Node.js](https://nodejs.org/)，因为借用了 Tauri 的打包器；程序本身不依赖它。
 
-用 Tauri 2 写成：Rust 接收事件、判断状态，TypeScript 只负责显示。`npm run dev` 后打开 `http://localhost:1437/dev/preview.html` 可以用演示数据看界面。
+全部用 Rust 写成，界面用 [GPUI](https://github.com/longbridge/gpui-kit)，常驻约 20 MB 内存。`cargo run -- --demo all` 可以用演示数据看界面。
 
 - [设计方案](docs/设计方案.md)：每种情况该怎么显示
 - [技术方案](docs/技术方案.md)：代码结构和实现要点

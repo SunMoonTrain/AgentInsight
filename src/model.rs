@@ -547,8 +547,7 @@ impl Session {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub id: String,
     pub title: String,
@@ -567,7 +566,6 @@ pub struct Row {
     pub limit: Option<u64>,
     pub just_compacted: bool,
     pub auto_off: bool,
-    #[serde(skip)]
     pub order: Ms,
 }
 

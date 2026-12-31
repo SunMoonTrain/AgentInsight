@@ -21,8 +21,9 @@ pub enum Msg {
 #[serde(default)]
 struct Saved { sessions: Sessions, defaults: HashMap<String, u64> }
 
-#[derive(Serialize)]
-struct View<'a> { rows: Vec<Row>, error: &'a Option<String>, quota: Option<Quota> }
+/// 界面要显示的全部内容。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct View { pub rows: Vec<Row>, pub error: Option<String>, pub quota: Option<Quota> }
 
 pub struct Engine {
     sessions: Sessions,
@@ -32,7 +33,7 @@ pub struct Engine {
     limits: Limits,
     resident: Resident,
     error: Option<String>,
-    last_view: String,
+    last_view: Option<View>,
     saved_at: Ms,
     dirty: bool,
     pid_checked: Ms,
@@ -118,7 +119,7 @@ impl Engine {
         Self {
             sessions: HashMap::new(), tails: HashMap::new(), registry: Registry::default(), missing: HashMap::new(), limits: Limits::default(),
             resident: Resident::new(&cfg.resident_kinds, &cfg.resident_commands),
-            error, last_view: String::new(), saved_at: 0, dirty: false, pid_checked: 0, plan: PlanUsage::default(), looked: HashSet::new(),
+            error, last_view: None, saved_at: 0, dirty: false, pid_checked: 0, plan: PlanUsage::default(), looked: HashSet::new(),
         }
     }
 
@@ -366,7 +367,7 @@ impl Engine {
         let _ = env::write_atomic(&data_dir().join("state.json"), &v.to_string());
     }
 
-    pub fn run(mut self, rx: Receiver<Msg>, show: impl Fn(String, bool)) {
+    pub fn run(mut self, rx: Receiver<Msg>, show: impl Fn(View)) {
         self.restore(env::now());
         let mut polled = 0;
         loop {
@@ -382,8 +383,8 @@ impl Engine {
             }
             if now - polled >= 200 { self.poll(now); polled = now; }
             let quota = self.plan.get(now);
-            let view = serde_json::to_string(&View { rows: self.rows(now), error: &self.error, quota }).unwrap();
-            if view != self.last_view { self.dirty = true; self.last_view = view.clone(); show(view, quota.is_some()); }
+            let view = View { rows: self.rows(now), error: self.error.clone(), quota };
+            if self.last_view.as_ref() != Some(&view) { self.dirty = true; self.last_view = Some(view.clone()); show(view); }
             if self.dirty && now - self.saved_at > 2_000 { self.save(now); }
         }
     }
@@ -423,7 +424,7 @@ mod real {
     #[test]
     #[ignore]
     fn recorded_events() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../probe/.local/");
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/probe/.local/");
         let read = |f: &str| -> Vec<Value> { std::fs::read_to_string(format!("{dir}{f}")).unwrap().lines().filter_map(|l| serde_json::from_str(l).ok()).collect() };
         let mut all: Vec<(Ms, bool, Value)> = read("events.jsonl").into_iter().map(|v| (v["at"].as_i64().unwrap(), true, v["body"].clone())).collect();
         all.extend(read("status.jsonl").into_iter().map(|v| (v["at"].as_i64().unwrap(), false, v)));
@@ -463,7 +464,7 @@ mod real {
         e.restore(env::now());
         println!("启动扫描 {:?}", t.elapsed());
         e.poll(env::now());
-        for r in e.rows(env::now()) { println!("{}", serde_json::to_string(&r).unwrap()); }
+        for r in e.rows(env::now()) { println!("{r:?}"); }
     }
 
     #[test]
