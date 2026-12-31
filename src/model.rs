@@ -66,6 +66,8 @@ pub struct Session {
     /// 派出它的父对话。标题要存下来，父对话从列表消失后还得显示
     pub parent: Option<String>,
     pub parent_title: Option<String>,
+    /// 桌面应用里的会话编号，点一下打开用。会话退出后还要能打开，所以存下来
+    pub host: Option<String>,
     pub first_seen: Ms,
     pub last_activity: Ms,
     pub main_running: bool,
@@ -536,7 +538,7 @@ impl Session {
         };
         let elapsed = self.elapsed + if self.clock_on { (now - self.settled).max(0) } else { 0 };
         Row {
-            id: self.id.clone(), title: self.title(), project: self.project.clone(), parent: self.parent_title.clone(), status, tone: self.tone(status, &line), line, step_since, step_min,
+            id: self.id.clone(), title: self.title(), project: self.project.clone(), parent: self.parent_title.clone(), host: self.host.clone(), status, tone: self.tone(status, &line), line, step_since, step_min,
             // 界面自己走秒：起点固定，状态不变就不用反复推送
             clock_from: since.or_else(|| self.clock_on.then_some(now - elapsed)),
             elapsed,
@@ -554,6 +556,8 @@ pub struct Row {
     pub project: String,
     /// 父对话标题；不是子对话就是 None
     pub parent: Option<String>,
+    /// 桌面应用里的会话编号；没有就点不开
+    pub host: Option<String>,
     pub status: Status,
     pub line: String,
     pub tone: Option<&'static str>,

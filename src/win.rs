@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
-use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// 默认宽度和最小宽度（逻辑像素）
@@ -19,6 +19,16 @@ static SIZED: AtomicBool = AtomicBool::new(false);
 pub const BAR: f64 = 10.0;
 static HAS_BAR: AtomicBool = AtomicBool::new(false);
 pub fn set_bar(on: bool) { HAS_BAR.store(on, Relaxed); }
+
+/// 在窗口上点了一下（没有拖动），参数是窗口内的纵向位置（逻辑像素）
+static CLICK: OnceLock<Box<dyn Fn(f32) + Send + Sync>> = OnceLock::new();
+pub fn on_click(f: impl Fn(f32) + Send + Sync + 'static) { let _ = CLICK.set(Box::new(f)); }
+
+/// 用系统登记的程序打开链接
+pub fn open(link: &str) {
+    let l: Vec<u16> = link.encode_utf16().chain([0]).collect();
+    unsafe { ShellExecuteW(std::ptr::null_mut(), std::ptr::null(), l.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL); }
+}
 
 pub fn width() -> f64 { cfg().width.unwrap_or(WIDTH).max(MIN_WIDTH) }
 pub fn scale(h: HWND) -> f64 { unsafe { GetDpiForWindow(h) }.max(96) as f64 / 96.0 }
@@ -93,6 +103,18 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize, _: usize, 
             WM_SETCURSOR if (l & 0xffff) as u32 == HTCAPTION => { SetCursor(grab(scale(h))); return 1; }
             // 双击不放大
             WM_NCLBUTTONDBLCLK if w as u32 == HTCAPTION => return 0,
+            // 整个窗口都算标题区，系统在这里面一直等到松手才返回。窗口和指针都没动过，就是点了一下
+            WM_NCLBUTTONDOWN if w as u32 == HTCAPTION => {
+                let ((a, _, _), p) = (rects(h), cursor_pos());
+                let r = DefSubclassProc(h, msg, w, l);
+                let ((b, _, _), q) = (rects(h), cursor_pos());
+                if (a.left, a.top) == (b.left, b.top) && (p.0 - q.0).abs() < 4 && (p.1 - q.1).abs() < 4 && let Some(f) = CLICK.get() {
+                    let mut at = POINT { x: p.0, y: p.1 };
+                    ScreenToClient(h, &mut at);
+                    f((at.y as f64 / scale(h)) as f32);
+                }
+                return r;
+            }
             WM_ENTERSIZEMOVE => { HELD.store(true, Relaxed); SIZED.store(false, Relaxed); }
             WM_SIZING => SIZED.store(true, Relaxed),
             _ => {}

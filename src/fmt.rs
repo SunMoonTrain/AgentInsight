@@ -73,6 +73,11 @@ pub fn ring(r: &Row) -> Ring {
     }
 }
 
+/// 额度快用完时变色，和上下文的 80%、95% 对应
+pub fn quota_tone(left: u8) -> Tone {
+    match left { 0..=5 => Tone::Bad, 6..=20 => Tone::Warn, _ => Tone::Plain }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,6 +103,9 @@ mod tests {
     fn numbers() {
         assert_eq!([Some(367_629), Some(400_000), Some(9_999), None].map(wan), ["36.8万", "40万", "不到1万", "--"]);
     }
+
+    #[test]
+    fn quota_tones() { assert_eq!([0, 5, 6, 20, 21, 100].map(quota_tone), [Tone::Bad, Tone::Bad, Tone::Warn, Tone::Warn, Tone::Plain, Tone::Plain]); }
 
     #[test]
     fn rings() {

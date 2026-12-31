@@ -116,6 +116,14 @@ impl Board {
     #[cfg(debug_assertions)]
     pub fn demo_tip(&self) { self.tip.show("父对话：优化图片加载速度\n项目：web-shop", true); }
 
+    /// 点在哪一行上（窗口内的逻辑像素），返回那个会话在桌面应用里的编号
+    pub fn hit(&self, y: f32) -> Option<String> {
+        let list = self.scroll.bounds();
+        if y < list.top().as_f32() || y >= list.bottom().as_f32() { return None; }
+        let i = ((y - list.top().as_f32() - self.scroll.offset().y.as_f32()) / ROW) as usize;
+        self.view.rows.get(i)?.host.clone()
+    }
+
     pub fn hide_tip(&mut self) { if self.hover.take().is_some() { self.tip.hide(); } }
 }
 
@@ -144,7 +152,10 @@ impl Render for Board {
         };
 
         let head = self.view.quota.map(|q| {
-            let part = |name: &'static str, left: Option<u8>| left.map(|n| div().flex().gap_1().child(name).child(div().text_color(rgb(c.faint)).child(format!("剩 {n}%"))));
+            let part = |name: &'static str, left: Option<u8>| left.map(|n| {
+                let (ink, stroke) = inks(quota_tone(n), c, c.faint);
+                div().flex().items_center().gap(px(5.)).child(name).child(circle(RingKind::Arc, n as f64, stroke, c)).child(div().text_color(rgb(ink)).child(format!("剩 {n}%")))
+            });
             div().id("head").flex_none().h(px(34.)).px(px(14.)).flex().items_center().justify_between().bg(rgb(c.head)).text_color(rgb(c.sub)).text_size(px(14.))
                 .on_mouse_move(tipped("head".into(), format!("{} 更新", moment(q.at, now)), dark, cx))
                 .children(part("5 小时", q.five)).children(part("7 天", q.seven))
@@ -266,24 +277,14 @@ fn row(
 
     let g = ring(r);
     let arc = a.shown(now, moving);
-    let (ink, stroke) = match g.tone { Tone::Bad => (c.bad, c.bad), Tone::Warn => (c.warn, c.warn), Tone::Plain => (c.sub, c.used) };
-    let kind = g.kind;
-    let circle = canvas(|_, _, _| {}, move |b, _, w, _| {
-        let mid = b.center();
-        if kind == RingKind::Unknown {
-            for i in 0..8 { let s = i as f32 * TAU / 8.0; stroke_arc(w, mid, 6.0, s, s + TAU / 8.0 * 0.467, 2.0, rgb(c.faint)); }
-            return;
-        }
-        stroke_arc(w, mid, 6.0, 0.0, TAU, 2.0, rgb(c.ring));
-        if kind == RingKind::Arc && arc > 0.0 { stroke_arc(w, mid, 6.0, -PI / 2.0, -PI / 2.0 + TAU * (arc / 100.0) as f32, 2.0, rgb(stroke)); }
-    }).size(px(14.)).flex_none();
+    let (ink, stroke) = inks(g.tone, c, c.sub);
     let since = if moving { now - a.done_at } else { TICK_MS };
     let (status, still) = (r.status, !moving);
     let mark = canvas(|_, _, _| {}, move |b, _, w, _| paint_mark(w, b.origin, status, now, since, still, color)).size(px(16.)).flex_none();
     let l2 = div().mt(px(2.)).flex().items_center().text_size(px(14.)).text_color(rgb(c.sub))
         .child(line)
         .children(used.map(|u| div().flex_none().ml(px(6.)).text_color(rgb(c.faint)).child(step(u))))
-        .child(div().id(id("ctx")).flex_none().ml_auto().pl(px(10.)).flex().items_center().gap(px(5.)).text_size(px(13.)).text_color(rgb(ink)).child(circle).child(g.text)
+        .child(div().id(id("ctx")).flex_none().ml_auto().pl(px(10.)).flex().items_center().gap(px(5.)).text_size(px(13.)).text_color(rgb(ink)).child(circle(g.kind, arc, stroke, c)).child(g.text)
             .on_mouse_move(tipped(id("ctx"), g.tip, dark, cx)))
         .child(div().flex_none().ml(px(10.)).flex().items_center().gap(px(4.)).text_color(rgb(color)).when(r.status == Status::Waiting, |d| d.font_weight(FontWeight::SEMIBOLD))
             .child(mark).child(label(r.status)));
@@ -299,6 +300,24 @@ fn row(
             cx.spawn(async move |_, _| on_menu(&key)).detach();
         }))
         .child(l1).child(l2)
+}
+
+/// (文字颜色, 圆环颜色)
+fn inks(t: Tone, c: &Colors, plain: u32) -> (u32, u32) {
+    match t { Tone::Bad => (c.bad, c.bad), Tone::Warn => (c.warn, c.warn), Tone::Plain => (plain, c.used) }
+}
+
+/// 小圆环：从正上方开始顺时针画 pct
+fn circle(kind: RingKind, pct: f64, stroke: u32, c: &'static Colors) -> impl IntoElement {
+    canvas(|_, _, _| {}, move |b, _, w, _| {
+        let mid = b.center();
+        if kind == RingKind::Unknown {
+            for i in 0..8 { let s = i as f32 * TAU / 8.0; stroke_arc(w, mid, 6.0, s, s + TAU / 8.0 * 0.467, 2.0, rgb(c.faint)); }
+            return;
+        }
+        stroke_arc(w, mid, 6.0, 0.0, TAU, 2.0, rgb(c.ring));
+        if kind == RingKind::Arc && pct > 0.0 { stroke_arc(w, mid, 6.0, -PI / 2.0, -PI / 2.0 + TAU * (pct / 100.0) as f32, 2.0, rgb(stroke)); }
+    }).size(px(14.)).flex_none()
 }
 
 fn stroke_arc(w: &mut Window, mid: Point<Pixels>, r: f32, from: f32, to: f32, width: f32, color: Rgba) {

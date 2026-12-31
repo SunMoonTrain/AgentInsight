@@ -1,4 +1,4 @@
-//! 假数据：测试和截图用，正式版里没有。`cargo run -- --demo all|family|edge|30|85|97|compact|unknown|many|empty|finish [light] [tip]`
+//! 假数据：测试和截图用，正式版里没有。`cargo run -- --demo all|family|edge|30|85|97|compact|unknown|many|empty|finish|low [light] [tip]`
 use crate::engine::View;
 use crate::env::{now, Quota};
 use crate::model::{Row, Status};
@@ -6,7 +6,7 @@ use crate::model::{Row, Status};
 pub fn base() -> Row {
     let now = now();
     Row {
-        id: "x".into(), title: "优化图片加载速度".into(), project: "web-shop".into(), parent: None, status: Status::Running, line: "正在修改 ImageLoader.ts".into(), tone: None,
+        id: "x".into(), title: "优化图片加载速度".into(), project: "web-shop".into(), parent: None, host: None, status: Status::Running, line: "正在修改 ImageLoader.ts".into(), tone: None,
         step_since: Some(now - 24_000), step_min: 10_000, clock_from: Some(now - 754_000), elapsed: 754_000, changed_at: None,
         used: Some(120_000), limit: Some(400_000), just_compacted: false, auto_off: false, order: 0,
     }
@@ -52,6 +52,7 @@ pub fn view(case: &str) -> View {
         ],
     };
     let error = (case == "empty").then(|| "无法写入 settings.json：这是一条用来看换行效果的很长的报错，拒绝访问，请检查文件权限后重启悬浮窗再试。".to_string());
-    let quota = matches!(case, "family" | "all" | "quota").then_some(Quota { five: Some(58), seven: Some(41), at: now - 300_000 });
+    let quota = matches!(case, "family" | "all" | "quota").then_some(Quota { five: Some(58), seven: Some(41), at: now - 300_000 })
+        .or((case == "low").then_some(Quota { five: Some(4), seven: Some(18), at: now }));
     View { rows, error, quota }
 }

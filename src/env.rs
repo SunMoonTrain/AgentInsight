@@ -85,7 +85,7 @@ impl Config {
 
 // ---- 会话登记文件：只读 .json，绝不碰同目录的 .key ----
 #[derive(Clone, Debug, Default)]
-pub struct Reg { pub session: String, pub pid: u32, pub name: Option<String>, pub status: String, pub updated: Ms, pub started: Ms }
+pub struct Reg { pub session: String, pub host: Option<String>, pub pid: u32, pub name: Option<String>, pub status: String, pub updated: Ms, pub started: Ms }
 
 #[derive(Default)]
 pub struct Registry { cache: HashMap<PathBuf, (SystemTime, Option<Reg>)> }
@@ -111,12 +111,20 @@ impl Registry {
     }
 }
 
+/// 桌面应用里的会话编号，形如 local_ 加一串十六进制。要拼进链接，所以只认这一种写法。
+pub fn is_host(id: &str) -> bool {
+    id.strip_prefix("local_").is_some_and(|x| x.len() == 36 && x.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+}
+
+/// 在桌面应用里打开这个会话的链接
+pub fn session_link(host: &str) -> Option<String> { is_host(host).then(|| format!("claude://claude.ai/epitaxy/{host}")) }
+
 fn parse_reg(v: &Value) -> Option<Reg> {
     let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let n = |k: &str| v.get(k).and_then(Value::as_i64).unwrap_or(0);
     let id = s("sessionId");
     (!id.is_empty()).then(|| Reg {
-        session: id, pid: n("pid") as u32, name: Some(s("name")).filter(|x| !x.is_empty()),
+        session: id, host: Some(s("hostSessionId")).filter(|x| is_host(x)), pid: n("pid") as u32, name: Some(s("name")).filter(|x| !x.is_empty()),
         status: s("status"), updated: n("statusUpdatedAt"), started: n("startedAt"),
     })
 }
@@ -259,6 +267,13 @@ mod tests {
         assert_eq!(l.get(Some("claude-sonnet-5-6"), Some(1_000_000)), None);
         l.auto_off = true;
         assert_eq!(l.get(Some("claude-sonnet-5-6"), Some(1_000_000)), Some(1_000_000));
+    }
+    #[test]
+    fn links() {
+        assert_eq!(session_link("local_ffce5bf9-c492-452a-9e33-f57e177adfd6").unwrap(), "claude://claude.ai/epitaxy/local_ffce5bf9-c492-452a-9e33-f57e177adfd6");
+        for bad in ["", "local_", "local_../../x", "local_ffce5bf9-c492-452a-9e33-f57e177adf&x"] { assert_eq!(session_link(bad), None, "{bad}"); }
+        let r = |h: &str| parse_reg(&serde_json::json!({"sessionId": "a", "hostSessionId": h})).unwrap().host;
+        assert_eq!((r("local_ffce5bf9-c492-452a-9e33-f57e177adfd6").is_some(), r("x")), (true, None));
     }
     #[test]
     fn plan_usage() {

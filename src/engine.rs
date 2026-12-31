@@ -157,6 +157,7 @@ impl Engine {
             s.first_seen = o.first_seen;
             s.window = o.window;
             s.parent_title = o.parent_title.clone();
+            s.host = o.host.clone();
             // 停下事件给的后台清单比自己从记录里推的可靠
             s.tasks.retain(|k, t| o.tasks.contains_key(k) || t.started.is_some_and(|x| x > o.last_activity));
         }
@@ -175,6 +176,7 @@ impl Engine {
         };
         s.pid = Some(reg.pid);
         s.registry_name = reg.name.clone();
+        if reg.host.is_some() { s.host = reg.host.clone(); }
         s.tasks.retain(|_, t| t.started.is_none_or(|x| x >= reg.started));
         if let Some(o) = same {
             s.elapsed = o.elapsed;
@@ -306,6 +308,7 @@ impl Engine {
             let Some(s) = self.sessions.get_mut(&g.session) else { continue };
             s.pid = Some(g.pid);
             if g.name.is_some() { s.registry_name = g.name.clone(); }
+            if g.host.is_some() { s.host = g.host.clone(); }
             if s.on_registry(now, &g.status, g.updated) { s.finish(now, &self.resident); }
         }
         if now - self.pid_checked > 2_000 {

@@ -1,6 +1,6 @@
 //! 把各部分接起来：启动、托盘、菜单、单实例、卸载。
 use crate::engine::{Engine, Msg, View};
-use crate::env::{data_dir, Config};
+use crate::env::{data_dir, session_link, Config};
 use crate::ui::Board;
 use crate::{hooks, server, win};
 use gpui_kit::{point, px, size, App, AppContext, Bounds, WindowBounds, WindowKind, WindowOptions};
@@ -21,7 +21,7 @@ pub fn cfg() -> MutexGuard<'static, Config> { CFG.get_or_init(|| Mutex::new(Conf
 fn send(m: Msg) { if let Some(tx) = ENGINE.get() { let _ = tx.lock().unwrap().send(m); } }
 
 /// 发给界面线程的事
-enum Ui { View(View), Toggle, Show, Menu(String) }
+enum Ui { View(View), Toggle, Show, Menu(String), Click(f32) }
 
 /// (菜单项, 悬停展开后的说明)。系统菜单没有悬停提示，用子菜单代替
 fn quota_text(known: bool) -> (&'static str, &'static str) {
@@ -151,6 +151,7 @@ fn window(first: View, rx: async_channel::Receiver<Ui>, ui: Option<async_channel
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 let _ = board.update(cx, |b, _, _| b.demo_tip());
             }
+            if let Some(ui) = ui.clone() { win::on_click(move |y| { let _ = ui.send_blocking(Ui::Click(y)); }); }
             let tray = ui.map(tray);
             let mut known = false;
             let toggle = |on: bool, cx: &mut gpui_kit::AsyncApp| { let _ = board.update(cx, |b, _, cx| { b.hide_tip(); win::show(h, on); cx.notify(); }); };
@@ -165,6 +166,8 @@ fn window(first: View, rx: async_channel::Receiver<Ui>, ui: Option<async_channel
                         }
                         let _ = board.update(cx, |b, _, cx| b.update(v, cx));
                     }
+                    // 点一行，在桌面应用里打开那个会话
+                    Ui::Click(y) => if let Ok(Some(l)) = board.update(cx, |b, _, _| b.hit(y).and_then(|h| session_link(&h))) { win::open(&l); },
                     Ui::Show => toggle(true, cx),
                     Ui::Toggle => toggle(!win::visible(h), cx),
                     Ui::Menu(id) => match id.split_once('|') {
