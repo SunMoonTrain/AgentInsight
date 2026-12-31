@@ -167,6 +167,51 @@ impl Limits {
     pub fn learn(&mut self, model: &str, tokens: u64) { self.defaults.insert(model_key(model), tokens); }
 }
 
+// ---- 额度：桌面应用自己记的用量历史，约 15 分钟一条，没有重置时间 ----
+/// 超过这么久没更新就当作拿不到，不显示旧数字
+const QUOTA_STALE: Ms = 3_600_000;
+
+/// 还剩百分之几；没有哪个窗口就是 None。at 是桌面应用记下它的时间
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Quota { pub five: Option<u8>, pub seven: Option<u8>, pub at: Ms }
+
+#[derive(Default)]
+pub struct PlanUsage { checked: Ms, stamp: Option<(PathBuf, SystemTime)>, last: Option<Quota> }
+
+impl PlanUsage {
+    pub fn get(&mut self, now: Ms) -> Option<Quota> {
+        if now - self.checked >= 5_000 { self.checked = now; self.refresh(); }
+        self.last.filter(|q| now - q.at < QUOTA_STALE)
+    }
+    fn refresh(&mut self) {
+        // 只碰这一个文件，同目录里别的一概不读
+        let newest = plan_files().into_iter().filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p))).max();
+        let Some((t, p)) = newest else { self.stamp = None; self.last = None; return };
+        let stamp = Some((p, t));
+        if stamp == self.stamp { return; }
+        // 读到写了一半的内容就留着旧值，下次再读
+        let Some(v) = std::fs::read_to_string(&stamp.as_ref().unwrap().0).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { return };
+        self.last = parse_plan(&v);
+        self.stamp = stamp;
+    }
+}
+
+fn plan_files() -> Vec<PathBuf> {
+    const NAME: &str = "plan-usage-history.json";
+    let dir = |k: &str| PathBuf::from(std::env::var_os(k).unwrap_or_default());
+    let mut v = vec![dir("APPDATA").join("Claude").join(NAME)];
+    v.extend(std::fs::read_dir(dir("LOCALAPPDATA").join("Claude-Data")).into_iter().flatten().flatten().map(|d| d.path().join(NAME)));
+    v
+}
+
+/// `{"samples":[{"t":毫秒,"u":{"fh":已用百分比,"sd":已用百分比}}]}`，最新的在最后。
+fn parse_plan(v: &Value) -> Option<Quota> {
+    let s = v["samples"].as_array()?.last()?;
+    let left = |k: &str| s["u"][k].as_f64().map(|u| (100.0 - u).clamp(0.0, 100.0).floor() as u8);
+    let q = Quota { five: left("fh"), seven: left("sd"), at: s["t"].as_i64()? };
+    (q.five.is_some() || q.seven.is_some()).then_some(q)
+}
+
 // ---- 项目名：主仓库名，不是仓库就用启动目录名 ----
 pub fn project_name(cwd: &str) -> String {
     let last = |p: &Path| p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().into_owned());
@@ -212,6 +257,18 @@ mod tests {
         assert_eq!(l.get(Some("claude-sonnet-5-6"), Some(1_000_000)), None);
         l.auto_off = true;
         assert_eq!(l.get(Some("claude-sonnet-5-6"), Some(1_000_000)), Some(1_000_000));
+    }
+    #[test]
+    fn plan_usage() {
+        let p = |s: &str| parse_plan(&serde_json::from_str(s).unwrap());
+        assert_eq!(p(r#"{"version":2,"samples":[{"t":1,"u":{"fh":1,"sd":2}},{"t":9,"org":"x","u":{"fh":42,"sd":69}}]}"#), Some(Quota { five: Some(58), seven: Some(31), at: 9 }));
+        // 有的账号没有 5 小时这一项
+        assert_eq!(p(r#"{"samples":[{"t":9,"u":{"sd":100}}]}"#), Some(Quota { five: None, seven: Some(0), at: 9 }));
+        for s in [r#"{"samples":[]}"#, r#"{"samples":[{"t":9,"u":{}}]}"#, "{}"] { assert_eq!(p(s), None, "{s}"); }
+        let mut u = PlanUsage { checked: 100, last: p(r#"{"samples":[{"t":100,"u":{"sd":5}}]}"#), ..Default::default() };
+        assert!(u.get(200).is_some());
+        u.checked = 100 + QUOTA_STALE;
+        assert_eq!(u.get(100 + QUOTA_STALE), None);
     }
     #[test]
     fn resident_defaults() {

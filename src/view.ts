@@ -5,9 +5,9 @@ export interface Row {
   stepSince: number | null; stepMin: number; clockFrom: number | null; elapsed: number; changedAt: number | null;
   used: number | null; limit: number | null; justCompacted: boolean; autoOff: boolean;
 }
-/** 还剩百分之几、什么时候重置 */
-export interface Quota { left: number; reset: number }
-export interface View { rows: Row[]; error: string | null; quota: { five: Quota | null; seven: Quota | null } | null }
+/** 还剩百分之几；没有的那项是 null。at 是桌面应用记下它的时间 */
+export interface Quota { five: number | null; seven: number | null; at: number }
+export interface View { rows: Row[]; error: string | null; quota: Quota | null }
 
 const LABEL: Record<Status, string> = { waiting: '等待处理', running: '工作中', done: '已完成' };
 const two = (n: number) => String(n).padStart(2, '0');
@@ -23,14 +23,6 @@ export function moment(at: number, now: number): string {
   const [a, n] = [new Date(at), new Date(now)];
   const t = `${two(a.getHours())}:${two(a.getMinutes())}`;
   return a.toDateString() === n.toDateString() ? t : a.toDateString() === new Date(now - 86_400_000).toDateString() ? `昨天 ${t}` : `${a.getMonth() + 1}/${a.getDate()} ${t}`;
-}
-
-/** 今天重置写时刻，之后写周几 */
-export function quota(q: Quota | null, now: number): string {
-  if (!q) return '无法获取';
-  const d = new Date(q.reset);
-  const near = d.toDateString() === new Date(now).toDateString() || q.reset - now < 5 * 3_600_000;
-  return `剩 ${q.left}%，${near ? `${two(d.getHours())}:${two(d.getMinutes())} ` : `周${'日一二三四五六'[d.getDay()]}`}重置`;
 }
 
 /** 多久以前结束的 */
@@ -114,9 +106,12 @@ export class Board {
     });
     this.head.hidden = !v.quota;
     if (v.quota) {
-      const [five, seven] = this.head.querySelectorAll('b');
-      set(five, quota(v.quota.five, Date.now()));
-      set(seven, quota(v.quota.seven, Date.now()));
+      const spans = this.head.querySelectorAll('span');
+      [v.quota.five, v.quota.seven].forEach((left, i) => {
+        spans[i].hidden = left === null;
+        set(spans[i].querySelector('b')!, `剩 ${left}%`);
+      });
+      tip(this.head, `${moment(v.quota.at, Date.now())} 更新`);
     }
     this.empty.hidden = v.rows.length > 0;
     this.error.hidden = !v.error;

@@ -29,7 +29,7 @@ impl App {
 
 /// (菜单项, 悬停展开后的说明)。系统菜单没有悬停提示，用子菜单代替
 fn quota_text(known: bool) -> (&'static str, &'static str) {
-    if known { ("额度：已获取", "显示在窗口顶部") } else { ("额度：无法获取", "Claude 桌面应用没有公开途径可以读取 5 小时和 7 天的额度") }
+    if known { ("额度：已获取", "显示在窗口顶部") } else { ("额度：无法获取", "没有找到 Claude 桌面应用的用量记录，或它超过 1 小时没更新") }
 }
 
 #[tauri::command]

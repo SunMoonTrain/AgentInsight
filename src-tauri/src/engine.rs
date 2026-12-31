@@ -1,5 +1,5 @@
 //! 单线程处理所有输入：hooks 事件、会话记录的新内容、登记文件、右键操作。
-use crate::env::{self, claude_dir, data_dir, Config, Limits, Reg, Registry};
+use crate::env::{self, claude_dir, data_dir, Config, Limits, PlanUsage, Quota, Reg, Registry};
 use crate::model::*;
 use crate::text;
 use crate::transcript::{task_from_response, Cut2, Fact, Tail};
@@ -24,22 +24,6 @@ struct Saved { sessions: Sessions, defaults: HashMap<String, u64> }
 #[derive(Serialize)]
 struct View<'a> { rows: Vec<Row>, error: &'a Option<String>, quota: Option<Quota> }
 
-/// 一个额度窗口：还剩百分之几、什么时候重置。
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-pub struct Window { left: u8, reset: Ms }
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
-pub struct Quota { five: Option<Window>, seven: Option<Window> }
-
-/// 字段格式照官方文档里终端状态栏的 rate_limits。桌面应用目前不给，哪天事件里带上了就自动显示。
-fn parse_quota(v: &Value) -> Quota {
-    let win = |k: &str| Some(Window {
-        left: (100.0 - v[k]["used_percentage"].as_f64()?).clamp(0.0, 100.0).floor() as u8,
-        reset: v[k]["resets_at"].as_i64()? * 1000,
-    });
-    Quota { five: win("five_hour"), seven: win("seven_day") }
-}
-
 pub struct Engine {
     sessions: Sessions,
     tails: HashMap<String, Tail>,
@@ -52,7 +36,7 @@ pub struct Engine {
     saved_at: Ms,
     dirty: bool,
     pid_checked: Ms,
-    quota: Quota,
+    plan: PlanUsage,
     /// 已经翻过会话记录找标题的父对话，找不到也不反复翻
     looked: HashSet<String>,
 }
@@ -134,7 +118,7 @@ impl Engine {
         Self {
             sessions: HashMap::new(), tails: HashMap::new(), registry: Registry::default(), missing: HashMap::new(), limits: Limits::default(),
             resident: Resident::new(&cfg.resident_kinds, &cfg.resident_commands),
-            error, last_view: String::new(), saved_at: 0, dirty: false, pid_checked: 0, quota: Quota::default(), looked: HashSet::new(),
+            error, last_view: String::new(), saved_at: 0, dirty: false, pid_checked: 0, plan: PlanUsage::default(), looked: HashSet::new(),
         }
     }
 
@@ -224,7 +208,6 @@ impl Engine {
 
     // ---- hooks ----
     pub fn hook(&mut self, ev: &str, b: &Value, now: Ms) {
-        if let Some(q) = b.get("rate_limits") { self.quota = parse_quota(q); }
         let id = str_of(b, "session_id");
         if id.is_empty() { return; }
         if ev == "SessionEnd" {
@@ -356,12 +339,6 @@ impl Engine {
         }
     }
 
-    fn quota(&self, now: Ms) -> Option<Quota> {
-        let fresh = |w: Option<Window>| w.filter(|w| w.reset > now);
-        let q = Quota { five: fresh(self.quota.five), seven: fresh(self.quota.seven) };
-        (q != Quota::default()).then_some(q)
-    }
-
     fn exited(&mut self, id: &str, now: Ms) {
         let Some(s) = self.sessions.get_mut(id) else { return };
         if s.on_exit(now, &self.resident) { s.finish(now, &self.resident); } else { self.remove(id); }
@@ -404,7 +381,7 @@ impl Engine {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             if now - polled >= 200 { self.poll(now); polled = now; }
-            let quota = self.quota(now);
+            let quota = self.plan.get(now);
             let view = serde_json::to_string(&View { rows: self.rows(now), error: &self.error, quota }).unwrap();
             if view != self.last_view { self.dirty = true; self.last_view = view.clone(); show(view, quota.is_some()); }
             if self.dirty && now - self.saved_at > 2_000 { self.save(now); }
@@ -577,18 +554,6 @@ mod live {
         let back: Session = serde_json::from_str(&serde_json::to_string(&e.sessions["k1"]).unwrap()).unwrap();
         assert_eq!((back.parent.as_deref(), back.parent_title.as_deref()), (Some("dad"), Some("新名字")));
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn quota_appears_and_expires() {
-        let mut e = Engine::new(&Config::default(), None);
-        assert_eq!(e.quota(0), None);
-        e.hook("Stop", &json!({"rate_limits": {"five_hour": {"used_percentage": 41.5, "resets_at": 10}}}), 0);
-        assert_eq!(e.quota(9_999), Some(Quota { five: Some(Window { left: 58, reset: 10_000 }), seven: None }));
-        assert_eq!(e.quota(10_000), None);
-        // 不带这个字段的事件不影响已有的值
-        e.hook("Stop", &json!({}), 0);
-        assert!(e.quota(0).is_some());
     }
 
     #[test]

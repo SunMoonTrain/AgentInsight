@@ -36,8 +36,8 @@ const key = new URLSearchParams(location.search).get('case') ?? 'all';
 const n = Number(new URLSearchParams(location.search).get('n') ?? 0);
 const rows = n ? Array.from({ length: n }, (_, i) => ({ ...base, id: `r${i}`, title: `会话 ${i + 1}` })) : key === 'all' ? all : key === 'edge' ? edge : key === 'family' ? family : [{ ...base, ...cases[key] }];
 const board = new Board(document.getElementById('app')!, () => {});
-// ?quota=1：看拿到额度时的顶部一行
-const quota = new URLSearchParams(location.search).has('quota') ? { five: { left: 58, reset: now + 3_600_000 }, seven: { left: 41, reset: now + 3 * 86_400_000 } } : null;
+// ?quota=1：看拿到额度时的顶部一行；?quota=7：只有 7 天的
+const quota = new URLSearchParams(location.search).has('quota') ? { five: new URLSearchParams(location.search).get('quota') === '7' ? null : 58, seven: 41, at: now - 300_000 } : null;
 board.update({ rows, error: null, quota });
 setInterval(() => board.tick(), 1000);
 // ?finish=1：1 秒后第一行从「工作中」变「已完成」，看打勾动画
