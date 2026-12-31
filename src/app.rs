@@ -2,7 +2,7 @@
 use crate::engine::{Engine, Msg, View};
 use crate::env::{data_dir, session_link, Config};
 use crate::ui::Board;
-use crate::{hooks, server, win};
+use crate::{hooks, server, sound, win};
 use gpui_kit::{point, px, size, App, AppContext, Bounds, WindowBounds, WindowKind, WindowOptions};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::sync::mpsc::{channel, Sender};
@@ -101,25 +101,26 @@ pub fn run() {
     let _ = CFG.set(Mutex::new(c));
     let _ = ENGINE.set(Mutex::new(tx));
     let out = ui.clone();
-    std::thread::spawn(move || engine.run(erx, |v| { let _ = out.send_blocking(Ui::View(v)); }));
+    std::thread::spawn(move || engine.run(erx, |v| { let _ = out.send_blocking(Ui::View(v)); }, |c| if cfg().sound { sound::play(c); }));
     window(View::default(), rx, Some(ui));
 }
 
-struct Tray { _icon: Option<tray_icon::TrayIcon>, quota: Submenu, why: MenuItem, auto: CheckMenuItem }
+struct Tray { _icon: Option<tray_icon::TrayIcon>, quota: Submenu, why: MenuItem, sound: CheckMenuItem, auto: CheckMenuItem }
 
 fn tray(ui: async_channel::Sender<Ui>) -> Tray {
     let (t, w) = quota_text(false);
     let why = MenuItem::with_id("why", w, false, None);
     let quota = Submenu::with_id("quota", t, true);
     let _ = quota.append(&why);
+    let sound = CheckMenuItem::with_id("sound", "提示音", true, cfg().sound, None);
     let auto = CheckMenuItem::with_id("autostart", "开机启动", true, autostart().is_some_and(|a| a.is_enabled().unwrap_or(false)), None);
-    let menu = Menu::with_items(&[&MenuItem::with_id("toggle", "显示/隐藏", true, None), &quota, &auto, &MenuItem::with_id("quit", "退出", true, None)]).unwrap_or_default();
+    let menu = Menu::with_items(&[&MenuItem::with_id("toggle", "显示/隐藏", true, None), &quota, &sound, &auto, &MenuItem::with_id("quit", "退出", true, None)]).unwrap_or_default();
     let tx = ui.clone();
     MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: MenuEvent| { let _ = tx.send_blocking(Ui::Menu(e.id().0.clone())); })));
     TrayIconEvent::set_event_handler(Some(move |e| if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e { let _ = ui.send_blocking(Ui::Toggle); }));
     let mut b = TrayIconBuilder::new().with_tooltip("AgentInsight").with_menu(Box::new(menu)).with_menu_on_left_click(false);
     if let Ok(i) = Icon::from_resource(1, None) { b = b.with_icon(i); }
-    Tray { _icon: b.build().ok(), quota, why, auto }
+    Tray { _icon: b.build().ok(), quota, why, sound, auto }
 }
 
 fn quit(cx: &mut App) {
@@ -175,6 +176,12 @@ fn window(first: View, rx: async_channel::Receiver<Ui>, ui: Option<async_channel
                         Some(("force", s)) => send(Msg::ForceDone(s.into())),
                         _ => match id.as_str() {
                             "toggle" => toggle(!win::visible(h), cx),
+                            "sound" => {
+                                let on = { let mut c = cfg(); c.sound = !c.sound; c.save(); c.sound };
+                                if let Some(t) = &tray { t.sound.set_checked(on); }
+                                // 打开时响一声，让人知道是什么声音
+                                if on { sound::play(sound::Chime::Done); }
+                            }
                             "autostart" => if let Some(a) = autostart() {
                                 let _ = if a.is_enabled().unwrap_or(false) { a.disable() } else { a.enable() };
                                 if let Some(t) = &tray { t.auto.set_checked(a.is_enabled().unwrap_or(false)); }

@@ -1,6 +1,7 @@
 //! 单线程处理所有输入：hooks 事件、会话记录的新内容、登记文件、右键操作。
 use crate::env::{self, claude_dir, data_dir, Config, Limits, PlanUsage, Quota, Reg, Registry};
 use crate::model::*;
+use crate::sound::Chime;
 use crate::text;
 use crate::transcript::{task_from_response, Cut2, Fact, Tail};
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,9 @@ pub enum Msg {
     ForceDone(String),
     Quit(Sender<()>),
 }
+
+/// 停下后过这么久还没接着干，才响
+const SETTLED: Ms = 1_000;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -40,6 +44,10 @@ pub struct Engine {
     plan: PlanUsage,
     /// 已经翻过会话记录找标题的父对话，找不到也不反复翻
     looked: HashSet<String>,
+    /// 正在干活的会话，等它们停下时响
+    working: HashSet<String>,
+    /// 刚从干活变成等我处理、还没响的
+    asking: HashSet<String>,
 }
 
 fn str_of<'a>(v: &'a Value, k: &str) -> &'a str { v.get(k).and_then(Value::as_str).unwrap_or("") }
@@ -119,7 +127,7 @@ impl Engine {
         Self {
             sessions: HashMap::new(), tails: HashMap::new(), registry: Registry::default(), missing: HashMap::new(), limits: Limits::default(),
             resident: Resident::new(&cfg.resident_kinds, &cfg.resident_commands),
-            error, last_view: None, saved_at: 0, dirty: false, pid_checked: 0, plan: PlanUsage::default(), looked: HashSet::new(),
+            error, last_view: None, saved_at: 0, dirty: false, pid_checked: 0, plan: PlanUsage::default(), looked: HashSet::new(), working: HashSet::new(), asking: HashSet::new(),
         }
     }
 
@@ -363,6 +371,32 @@ impl Engine {
         rows
     }
 
+    /// 这一刻该响哪种提示音。只认「工作中」自己变成「已完成」或「等待处理」：
+    /// 被打断的、我右键标记的、启动时就已经那样的都不响。
+    /// 新状态稳住 1 秒才算，免得刚停下又接着干、刚请求就自动放行时白响。
+    /// 同时有几个只响一次，等我处理的优先。
+    fn chime(&mut self, now: Ms) -> Option<Chime> {
+        let mut ring = None;
+        self.working.retain(|id| self.sessions.contains_key(id));
+        self.asking.retain(|id| self.sessions.contains_key(id));
+        let held = |since: Option<Ms>| since.is_some_and(|x| now - x >= SETTLED);
+        for (id, s) in &self.sessions {
+            match s.status(&self.resident) {
+                Status::Running => { self.asking.remove(id); if !self.working.contains(id) { self.working.insert(id.clone()); } }
+                Status::Waiting => {
+                    if self.working.remove(id) { self.asking.insert(id.clone()); }
+                    if held(s.wait_from) && self.asking.remove(id) { ring = Some(Chime::Ask); }
+                }
+                Status::Done => {
+                    self.asking.remove(id);
+                    if s.forced || s.cut.is_some() { self.working.remove(id); }
+                    if held(s.done_at) && self.working.remove(id) { ring = ring.or(Some(Chime::Done)); }
+                }
+            }
+        }
+        ring
+    }
+
     fn save(&mut self, now: Ms) {
         self.saved_at = now;
         self.dirty = false;
@@ -370,7 +404,7 @@ impl Engine {
         let _ = env::write_atomic(&data_dir().join("state.json"), &v.to_string());
     }
 
-    pub fn run(mut self, rx: Receiver<Msg>, show: impl Fn(View)) {
+    pub fn run(mut self, rx: Receiver<Msg>, show: impl Fn(View), ring: impl Fn(Chime)) {
         self.restore(env::now());
         let mut polled = 0;
         loop {
@@ -385,6 +419,7 @@ impl Engine {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             if now - polled >= 200 { self.poll(now); polled = now; }
+            if let Some(c) = self.chime(now) { ring(c); }
             let quota = self.plan.get(now);
             let view = View { rows: self.rows(now), error: self.error.clone(), quota };
             if self.last_view.as_ref() != Some(&view) { self.dirty = true; self.last_view = Some(view.clone()); show(view); }
@@ -558,6 +593,104 @@ mod live {
         let back: Session = serde_json::from_str(&serde_json::to_string(&e.sessions["k1"]).unwrap()).unwrap();
         assert_eq!((back.parent.as_deref(), back.parent_title.as_deref()), (Some("dad"), Some("新名字")));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 干完响一次；接着干、打断、右键标记都不响
+    #[test]
+    fn rings_once_when_work_is_done() {
+        let mut e = Engine::new(&Config::default(), None);
+        let t = env::now();
+        let ev = |e: &mut Engine, id: &str, n: &str, mut b: Value, at: Ms| { b["session_id"] = json!(id); b["cwd"] = json!("C:/x"); e.hook(n, &b, at); e.chime(at) };
+        let go = |e: &mut Engine, id: &str, at: Ms| ev(e, id, "UserPromptSubmit", json!({"prompt": "做事", "prompt_id": format!("p{at}")}), at);
+        let stop = |e: &mut Engine, id: &str, at: Ms| ev(e, id, "Stop", json!({"last_assistant_message": "好了。", "background_tasks": []}), at);
+        // 两个几乎同时完成，只响一次，之后不再响
+        assert_eq!((go(&mut e, "a", t), go(&mut e, "b", t)), (None, None));
+        assert_eq!((stop(&mut e, "a", t + 100), stop(&mut e, "b", t + 100)), (None, None));
+        assert_eq!(e.chime(t + 1_000), None);
+        assert_eq!(e.chime(t + 1_100), Some(Chime::Done));
+        assert_eq!(e.chime(t + 1_300), None);
+        // 停下不到 1 秒又接着干：等真正停下才响
+        go(&mut e, "a", t + 2_000);
+        stop(&mut e, "a", t + 2_100);
+        go(&mut e, "a", t + 2_600);
+        assert_eq!(e.chime(t + 3_500), None);
+        stop(&mut e, "a", t + 4_000);
+        assert_eq!(e.chime(t + 5_000), Some(Chime::Done));
+        // 打断
+        go(&mut e, "a", t + 6_000);
+        ev(&mut e, "a", "Interrupt", json!({"source": "user"}), t + 6_100);
+        assert_eq!(e.chime(t + 8_000), None);
+        // 右键标记为已完成
+        go(&mut e, "a", t + 9_000);
+        let mark = |e: &mut Engine, at: Ms, f: fn(&mut Session, Ms)| { let s = e.sessions.get_mut("a").unwrap(); f(s, at); s.finish(at, &e.resident); };
+        mark(&mut e, t + 9_100, Session::force_done);
+        assert_eq!(e.chime(t + 11_000), None);
+        // 主 agent 停了但后台任务还在跑：不响；任务结束、缓冲过完才响
+        go(&mut e, "a", t + 12_000);
+        ev(&mut e, "a", "Stop", json!({"last_assistant_message": "等。", "background_tasks": [{"id": "x", "type": "shell", "command": "cargo build"}]}), t + 12_100);
+        assert_eq!(e.chime(t + 14_000), None);
+        mark(&mut e, t + 15_000, |s, at| s.on_task_end(at, "x", &Resident::new(&[], &[])));
+        assert_eq!(e.chime(t + 19_000), None);
+        mark(&mut e, t + 20_000, |s, at| { s.tick(at); });
+        assert_eq!(e.chime(t + 21_000), Some(Chime::Done));
+    }
+
+    /// 等我处理响另一种，一次等待只响一次；很快放行的、我马上右键处理的不响
+    #[test]
+    fn rings_differently_when_waiting_for_me() {
+        let mut e = Engine::new(&Config::default(), None);
+        let t = env::now();
+        let ev = |e: &mut Engine, id: &str, n: &str, mut b: Value, at: Ms| { b["session_id"] = json!(id); b["cwd"] = json!("C:/x"); e.hook(n, &b, at); e.chime(at) };
+        let go = |e: &mut Engine, id: &str, at: Ms| ev(e, id, "UserPromptSubmit", json!({"prompt": "做事", "prompt_id": format!("p{at}")}), at);
+        let ask = |e: &mut Engine, cmd: &str, at: Ms| ev(e, "a", "PermissionRequest", json!({"tool_name": "Bash", "tool_input": {"command": cmd}}), at);
+        let ran = |e: &mut Engine, cmd: &str, at: Ms| ev(e, "a", "PostToolUse", json!({"tool_name": "Bash", "tool_use_id": cmd, "tool_input": {"command": cmd}}), at);
+        // 请求权限；等着的时候又来一个请求，不再响
+        go(&mut e, "a", t);
+        assert_eq!(ask(&mut e, "x", t + 100), None);
+        assert_eq!(e.chime(t + 1_000), None);
+        assert_eq!(e.chime(t + 1_100), Some(Chime::Ask));
+        ask(&mut e, "y", t + 1_500);
+        assert_eq!(e.chime(t + 4_000), None);
+        // 批准后接着干，再次请求又响
+        ran(&mut e, "x", t + 5_000);
+        ran(&mut e, "y", t + 5_000);
+        assert_eq!(e.sessions["a"].status(&e.resident), Status::Running);
+        ask(&mut e, "z", t + 6_000);
+        assert_eq!(e.chime(t + 7_000), Some(Chime::Ask));
+        // 不到 1 秒就放行
+        ran(&mut e, "z", t + 8_000);
+        ask(&mut e, "w", t + 9_000);
+        ran(&mut e, "w", t + 9_500);
+        assert_eq!(e.chime(t + 12_000), None);
+        // 出错停下也是等我处理；同一刻别的会话完成，只响等我的
+        go(&mut e, "b", t + 12_500);
+        ev(&mut e, "a", "StopFailure", json!({"error": "额度用完"}), t + 13_000);
+        ev(&mut e, "b", "Stop", json!({"last_assistant_message": "好了。", "background_tasks": []}), t + 13_000);
+        assert_eq!(e.chime(t + 14_000), Some(Chime::Ask));
+        assert_eq!(e.chime(t + 14_200), None);
+        // 刚停下我就右键「标记为已处理」：变成已完成，哪种都不响
+        go(&mut e, "a", t + 15_000);
+        ev(&mut e, "a", "StopFailure", json!({"error": "额度用完"}), t + 16_000);
+        let s = e.sessions.get_mut("a").unwrap();
+        s.mark_handled(t + 16_300);
+        s.finish(t + 16_300, &e.resident);
+        assert_eq!(e.sessions["a"].status(&e.resident), Status::Done);
+        assert_eq!(e.chime(t + 16_400), None);
+        assert_eq!(e.chime(t + 18_000), None);
+    }
+
+    /// 第一次见到时就已经完成、或已经在等我的会话不响
+    #[test]
+    fn silent_for_sessions_already_stopped() {
+        let mut e = Engine::new(&Config::default(), None);
+        let mut s = Session::new("a", 0);
+        s.done_at = Some(0);
+        e.sessions.insert("a".into(), s);
+        let mut s = Session::new("b", 0);
+        s.on_fail(0, "出错");
+        s.finish(0, &e.resident);
+        e.sessions.insert("b".into(), s);
+        assert_eq!(e.chime(60_000), None);
     }
 
     #[test]

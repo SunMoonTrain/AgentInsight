@@ -7,6 +7,7 @@ mod fmt;
 mod hooks;
 mod model;
 mod server;
+mod sound;
 mod text;
 mod tip;
 mod transcript;
